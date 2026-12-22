@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.0
+// @version      3.6.1
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -75,7 +75,7 @@
   // Config
   // ---------------------------------------------------------------------------
 
-  const VERSION       = '3.6.0';
+  const VERSION       = '3.6.1';
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -414,7 +414,10 @@
   function describeMarkup(html) {
     const uniq = arr => Array.from(new Set(arr));
     const grab = (re, group) => uniq(Array.from(html.matchAll(re)).map(m => m[group]));
-    const tidy = str => str.replace(/\s+/g, ' ').trim();
+    // Steam's games page opens its biggest script with a live strWebAPIToken,
+    // and this output is offered as a pre-filled public GitHub issue.
+    const tidy = str => str.replace(/\s+/g, ' ').trim()
+      .replace(/\bey[A-Za-z0-9._-]{20,}/g, '[redacted token]');
 
     const title = html.match(/<title>([\s\S]{0,200}?)<\/title>/i);
 
@@ -1809,6 +1812,7 @@
         informational: spec.informational || false,
       });
       annotateProbe(report, byKey.root && byKey.root.steamId);
+      delete report.raw; // whole page, token included, and console.log'd below
       probes.push(report);
       byKey[spec.key] = report;
     }

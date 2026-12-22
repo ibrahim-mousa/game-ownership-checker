@@ -16,7 +16,7 @@ const M = loadUserscript([
   'decodeEntities', 'parseProfileGames', 'parseProfileIdentity', 'normaliseRows',
   'parseSteamId', 'profileGamesUrl', 'scavengeGames',
   'parseWebApiToken', 'parseLoaderData', 'extractLiteral',
-  'largest', 'collectGameArrays',
+  'largest', 'collectGameArrays', 'describeMarkup',
   'collectGameArrays',
 ]);
 
@@ -197,6 +197,30 @@ function check(name, ok, detail) {
     M.largest(M.collectGameArrays({ a: [{ foo: 1 }], b: [1, 2, 3] })) === null);
   check('does not recurse forever on deep junk',
     M.largest(M.collectGameArrays(JSON.parse('{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":1}}}}}}}}}}'))) === null);
+}
+
+// --- Diagnostics must not leak the web API token -----------------------------
+//
+// Steam's games page opens its biggest script with window.SSR.loaderData, whose
+// first field is a live strWebAPIToken. describeMarkup() captures the first 140
+// characters of that script, and the panel offers to drop the result straight
+// into a public GitHub issue.
+{
+  const page = '<html><head><title>Steam Community :: x :: Games</title></head><body>'
+    + '<script nonce="abc">window.SSR={};window.SSR.loaderData = '
+    + '["{\\"strWebAPIToken\\":\\"eyAidHlwIjogIkpXVCIsICJhbGciOiAiRWREU0EiIH0'
+    + '.eyAiaXNzIjogInI6MDAwQSIgfQ.SIGNATUREBYTES\\",\\"rgGames\\":[]}"];</script>'
+    + '</body></html>';
+
+  const dumped = JSON.stringify(M.describeMarkup(page));
+
+  check('no JWT survives into the diagnostics output',
+    !/eyAidHlw/.test(dumped), dumped.slice(0, 220));
+  check('the redaction is visible, not a silent drop', /redacted token/.test(dumped));
+
+  // The report has to stay useful: only the token goes.
+  check('the surrounding script is still described', /window\.SSR\.loaderData/.test(dumped));
+  check('the title still comes through', /Steam Community/.test(dumped));
 }
 
 // --- Failure modes -----------------------------------------------------------
