@@ -7,8 +7,10 @@
 
 'use strict';
 
-const { loadUserscript } = require('./load');
-const { installGlobals, dispatchClick, find, mkNode } = require('./dom-stub');
+const fs = require('fs');
+const vm = require('vm');
+const { loadUserscript, SCRIPT } = require('./load');
+const { installGlobals, dispatchClick, find, mkNode, query } = require('./dom-stub');
 
 let passed = 0;
 const failures = [];
@@ -94,6 +96,9 @@ const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
     ['/store/promo/summer-sale',            false, 'promo tile'],
     ['/store/browse/rpg',                   false, 'browse tile'],
     ['/subscription/gamingpass',            false, 'subscription tile'],
+    ['/games/indie-metroidvania-mayhem',    false, 'bundle tile'],
+    ['/humble-holiday-sale-2026',           false, 'sale tile outside /store'],
+    ['/store/platform-8',                   true,  'product whose slug starts with a section name'],
     [null,                                  true,  'no link at all is allowed through'],
   ];
 
@@ -154,6 +159,99 @@ const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
   M.badgeCard(card, adapter, { tier: 'exact', how: 'test', name: 'X' });
   check('badge is appended to a non-void parent',
     card.children.length === 1 && img.children.length === 0);
+}
+
+// --- Humble's real markup -----------------------------------------------------
+//
+// Selectors rot silently: after the December 2026 redesign every test still
+// passed while the script badged nothing. These cards copy the parts of Humble's
+// HTML the adapters rely on and go through the real scan().
+{
+  installGlobals();
+  const M = loadUserscript(EXPORTS);
+
+  const el = (tag, attrs, ...children) => {
+    const node = mkNode(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') node.className = v;
+      else node.setAttribute(k, v);
+    }
+    for (const c of children) {
+      if (typeof c === 'string') node.textContent = c;
+      else node.appendChild(c);
+    }
+    node.querySelector = sel => query(node, sel)[0] || null;
+    return node;
+  };
+  const byId = (id, attrs) => ({ 'data-testid': id, ...attrs });
+
+  const storeCard = (href, title, rank) => el('div', byId('product-card'),
+    el('a', byId('product-link', { href }), el('div', byId('product-thumbnail'))),
+    el('div', byId('product-card-footer'),
+      el('a', byId('product-link', { href }),
+        ...(rank ? [el('div', byId('product-count'), rank)] : []),
+        el('div', {}, title))));
+  const bundleItem = title => el('div', byId('bundle-item-card'),
+    el('div', byId('product-thumbnail')),
+    el('div', { class: 'line-clamp-2 font-extrabold' }, title));
+
+  const CARDS = [
+    [true,  'badges a store card',              storeCard('/store/satisfactory', 'Satisfactory')],
+    [true,  'badges a ranked card, minus rank', storeCard('/store/enshrouded', 'Enshrouded', '1')],
+    [true,  'badges a game inside a bundle',    bundleItem('Void Reaver')],
+    [false, 'ignores a game you do not own',    storeCard('/store/noita', 'Noita')],
+    // These share a name with something in the library; only the link differs.
+    [false, 'ignores a bundle',                 storeCard('/games/indie-mayhem', 'Indie Mayhem')],
+    [false, 'ignores a sale',                   storeCard('/humble-holiday-sale-2026', 'Holiday Sale')],
+    [false, 'ignores a publisher',              storeCard('/store/promo/capcom', 'Capcom')],
+  ];
+  const library = ['Satisfactory', 'Enshrouded', 'Void Reaver', 'Indie Mayhem', 'Holiday Sale', 'Capcom'];
+  M.state.index = M.buildIndex({ games: library.map((name, i) => [i + 1, name]) });
+
+  const { document } = global;
+  document.querySelector = sel => query(document.body, sel)[0] || null;
+  document.querySelectorAll = sel => query(document.body, sel);
+  for (const [, , card] of CARDS) document.body.appendChild(card);
+
+  M.scan();
+  for (const [want, name, card] of CARDS) {
+    check(name, Boolean(card.querySelector('.steamowned-badge')) === want);
+  }
+  check('badges sit on the thumbnail',
+    query(document.body, '[data-testid="product-thumbnail"] .steamowned-badge').length === 3);
+  check('only games are counted', M.state.stats.owned === 3 && M.state.stats.seen === 4,
+    `${M.state.stats.owned}/${M.state.stats.seen}`);
+
+  // Product pages have no <h1>; the title is the first <h2> in <main>.
+  const heading = el('h2', {}, 'Satisfactory');
+  let after = null;
+  heading.insertAdjacentElement = (_where, node) => { after = node; };
+  document.body.appendChild(el('main', {}, heading, el('h2', {}, 'System Requirements')));
+  global.location.pathname = '/store/satisfactory';
+  M.scan();
+  check('badges the title of a product page', Boolean(after) && after.className.includes('steamowned-badge'));
+}
+
+// --- Nothing may touch the page before React has taken it over ----------------
+//
+// Badging server-rendered cards too early makes React throw the page away and
+// redraw it. The page still ends up badged, so only the console shows it.
+{
+  installGlobals();
+  let started = false;
+  global.GM_addStyle = () => { started = true; }; // the first thing init() does
+  global.document.readyState = 'interactive';
+  const queued = {};
+  global.window = {
+    addEventListener: (type, fn) => { queued[type] = fn; },
+    requestIdleCallback: fn => { queued.idle = fn; },
+  };
+  vm.runInThisContext(fs.readFileSync(SCRIPT, 'utf8'));
+
+  check('startup waits for the page to load', !started && Boolean(queued.load) && !queued.idle);
+  if (queued.load) queued.load();
+  check('and then for an idle moment', !started && Boolean(queued.idle));
+  delete global.window;
 }
 
 // --- Bug reports are filled in for the user ----------------------------------

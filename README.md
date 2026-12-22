@@ -181,7 +181,7 @@ node test/run.js
 | [`meta.test.js`](test/meta.test.js) | release hygiene: version sync, update URLs, `@connect` coverage, grants |
 | [`matcher.test.js`](test/matcher.test.js) | normalisation, tiers, aliases — and the false positives each guard exists to prevent |
 | [`parser.test.js`](test/parser.test.js) | scraping Steam's profile page, both layouts, and the failure modes that must not look like an empty library |
-| [`panel.test.js`](test/panel.test.js) | the UI against a small DOM stub, including interaction bugs a syntax check cannot see |
+| [`panel.test.js`](test/panel.test.js) | the UI and the page selectors against a small DOM stub, including interaction bugs a syntax check cannot see |
 
 The "must **not** match" cases are the important half. If you change
 normalisation or add an alias, add a case there.
@@ -247,9 +247,6 @@ The badge is *information*, not a warning — it says "you already own this on
 Steam", and what you do with that is your business. That holds on GOG as much
 as anywhere: plenty of people mean to buy a DRM-free copy of something they own
 on Steam, and plenty of others simply forgot they owned it at all.
-
-Bundle-page selectors are currently unverified — `steamowned.diagnose()` reports
-`0` cards there. Help welcome.
 
 ## License
 

@@ -67,6 +67,41 @@ function find(node, predicate) {
   return null;
 }
 
+/** One selector step: tag, *, .class, [attr], [attr="v"], [attr*="v"]. */
+function matchesStep(node, step) {
+  return step.match(/^[\w-]+|\*|\.[\w-]+|\[[^\]]+\]/g).every(part => {
+    if (part === '*') return true;
+    if (part[0] === '.') return node.className.split(/\s+/).includes(part.slice(1));
+    if (part[0] !== '[') return node.tagName === part;
+    const [, name, op, want] = part.match(/^\[([\w-]+)(?:(\*?=)"(.*)")?\]$/);
+    const key = name.replace(/^data-/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase());
+    const have = node.attrs[name] ?? node.dataset[key];
+    return have != null && (!op || (op === '=' ? have === want : have.includes(want)));
+  });
+}
+
+/** querySelectorAll for the selectors the page adapters use: steps joined by " " or " + ". */
+function query(root, selector) {
+  const test = (node, steps) => {
+    if (!node || !matchesStep(node, steps.at(-1))) return false;
+    const rest = steps.slice(0, -1);
+    if (!rest.length) return true;
+    if (rest.at(-1) === '+') {
+      const siblings = node.parent ? node.parent.children : [];
+      return test(siblings[siblings.indexOf(node) - 1], rest.slice(0, -1));
+    }
+    for (let up = node.parent; up; up = up.parent) if (test(up, rest)) return true;
+    return false;
+  };
+  const found = [];
+  const walk = node => node.children.forEach(child => {
+    if (selector.split(',').some(s => test(child, s.trim().split(/\s+/)))) found.push(child);
+    walk(child);
+  });
+  walk(root);
+  return found;
+}
+
 /** Installs the globals the userscript expects. `xhr` fakes GM_xmlhttpRequest. */
 function installGlobals({ xhr } = {}) {
   const document = mkNode('#document');
@@ -94,4 +129,4 @@ function installGlobals({ xhr } = {}) {
   return document;
 }
 
-module.exports = { mkNode, dispatchClick, find, installGlobals };
+module.exports = { mkNode, dispatchClick, find, query, installGlobals };

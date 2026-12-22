@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.1
+// @version      3.6.2
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -75,7 +75,7 @@
   // Config
   // ---------------------------------------------------------------------------
 
-  const VERSION       = '3.6.1';
+  const VERSION       = '3.6.2';
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -1084,19 +1084,26 @@
   // Humble rewrites its markup regularly, so every hook is a list of candidates
   // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
   // on the current page.
+  //
+  // The [data-testid] hooks are the December 2026 redesign. Prefer them: the
+  // class names there are generic utilities that say nothing about the content.
 
   const ADAPTERS = [
     {
       name: 'store-grid',           // store front, search results, wishlist, carousels
-      cards:  ['li.entity-block-container', '.entity-block-container'],
-      titles: ['span.entity-title', '.entity-title'],
-      anchor: ['.entity-image-container', '.entity-image'],
+      cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
+      // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
+      // element right after the rank has to be tried before the whole link.
+      titles: ['[data-testid="product-count"] + *',
+               '[data-testid="product-card-footer"] [data-testid="product-link"]',
+               'span.entity-title', '.entity-title'],
+      anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
     },
     {
       name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
-      cards:  ['.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
-      titles: ['.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
-      anchor: ['.dd-image-box-figure', '.item-image', '.tier-item-image'],
+      cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
+      titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
+      anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
     },
     {
       name: 'product-row',          // list-style rows used on some bundle layouts
@@ -1107,18 +1114,18 @@
   ];
 
   /**
-   * Genre, publisher and promo tiles reuse the same card markup as games:
-   * "Puzzle", "Horror", "Ubisoft", "Deals Under $5" all arrive as titled cards.
-   * Badging those would be a false positive against any Steam game with a
+   * Genre, publisher, sale and bundle tiles reuse the same card markup as games:
+   * "Puzzle", "Ubisoft", "Deals Under $5" and whole bundles all arrive as titled
+   * cards. Badging those would be a false positive against any Steam game with a
    * matching name, so they have to be excluded before matching.
    *
-   * The discriminator is the link: products point at /store/<slug>, while tiles
-   * point at a filtered search. Cards with no link at all are allowed through --
-   * the matcher is the safety net, and rejecting them would risk dropping real
-   * products on layouts we have not seen.
+   * The discriminator is the link: only games point at /store/<slug>. Tiles can
+   * point anywhere (/games/<bundle>, /store/promo/<publisher>, even
+   * /humble-holiday-sale-2026), so this lists what a game looks like, not what a
+   * tile does. Cards with no link at all are allowed through -- bundle items
+   * have none, and the matcher is the safety net.
    */
-  const NON_PRODUCT_PATH =
-    /\/(?:search|browse|genres?|publishers?|platform|promo|subscription|membership|charity|creators?|hub|bundles?)\b/i;
+  const PRODUCT_PATH = /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i;
 
   function cardHref(card) {
     const link = card.querySelector && card.querySelector('a[href]');
@@ -1133,11 +1140,7 @@
     // product links, so rejecting anything containing "?" skipped every card
     // in them -- while still letting through what it was meant to catch,
     // since /store/search is a bad path regardless of its query.
-    const path = href.split('#')[0].split('?')[0];
-
-    if (NON_PRODUCT_PATH.test(path)) return false;
-    if (/\/store\/?$/.test(path)) return false; // the listing itself, not a product
-    return true;
+    return PRODUCT_PATH.test(href.split('#')[0].split('?')[0]);
   }
 
   function pick(root, selectors) {
@@ -1318,10 +1321,9 @@
 
   /** Single-product store pages get one badge next to the title. */
   function scanProductPage() {
-    if (!/^\/store\/[^/]+\/?$/.test(location.pathname)) return;
-    if (/^\/store\/(search|subscription)/.test(location.pathname)) return;
+    if (!PRODUCT_PATH.test(location.pathname)) return;
 
-    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1');
+    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
     if (!heading || heading.dataset.steamowned) return;
 
     const title = heading.textContent.trim();
@@ -1964,6 +1966,8 @@
 .steamowned-badge__icon{width:11px;height:11px;flex:0 0 auto;opacity:.95}
 .steamowned-badge--soft{color:#a7cfe4;border-color:rgba(167,207,228,.45);border-style:dashed}
 .steamowned-badge--inline{position:static;margin:10px 0 0;display:inline-flex}
+/* Ranked rows have a 142px thumbnail: the label only fits without the icon. */
+[data-testid="product-row-image"] .steamowned-badge__icon{display:none}
 
 /* Card treatments. The badge dims along with the card: opacity and filter on an
    ancestor apply to its whole subtree, and a child cannot be made more opaque
@@ -1975,6 +1979,11 @@
 }
 .steamowned-dim:hover{opacity:1; filter:grayscale(0)}
 .steamowned-hide{display:none !important}
+/* A card is often alone in a carousel slide or list item. Collapse that too, or
+   the hidden card leaves a hole. Separate from the rule above, so a browser
+   without :has() still hides the card. */
+:has(> .steamowned-hide:only-child),
+:has(> :only-child > .steamowned-hide:only-child){display:none !important}
 
 .steamowned-root{position:fixed;right:18px;bottom:18px;z-index:2147483000;
   font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif}
@@ -2132,9 +2141,14 @@
     log(`v${VERSION} ready.`, rec ? `${rec.games.length} games loaded.` : 'Not connected yet.');
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init, { once: true });
-  } else {
-    init();
-  }
+  // Humble's pages arrive as finished HTML that React then takes over. A badge
+  // added before that is done makes React throw the page away and redraw it
+  // (error #418), so nothing runs until the first idle moment after load.
+  // shortcut: idle is a stand-in for "React is done". If it fires early the page
+  // redraws and the observer re-adds the badges; find a real signal if that shows.
+  const start = () => window.requestIdleCallback
+    ? window.requestIdleCallback(init, { timeout: 10000 })
+    : setTimeout(init, 2000); // Safari
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start, { once: true });
 })();
