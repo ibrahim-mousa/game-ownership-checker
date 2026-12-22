@@ -148,6 +148,39 @@ function check(name, ok, detail) {
   check('missing token yields null', M.parseWebApiToken('<html></html>') === null);
 }
 
+// --- The October 2026 page: one JSON block ------------------------------------
+//
+// Steam dropped window.SSR.loaderData, and later the web API token. The library is
+// the "OwnedGames" query, in a JSON string inside a JSON <script>. The same block
+// lists recent and followed games, and marks games borrowed through a Steam
+// Family. None of those may reach the library.
+{
+  const query = (name, data) => ({ queryKey: [name, '76561198000000001', 'english'], state: { data } });
+  const page = (...queries) => '<script type="application/json" id="valve-ssr-data" nonce="n">'
+    + JSON.stringify({
+      loaderData: [JSON.stringify({ rgRecentlyPlayedGames: [{ appid: 1, name: 'Recent' }] })],
+      renderContext: { queryData: JSON.stringify({ queries }) },
+    })
+    + '</script><script>const e=document.getElementById("valve-ssr-data");</script>';
+  const followed = query('FollowedGamesList', [{ appid: 2, name: 'Followed' }]);
+
+  const rows = M.parseProfileGames(page(query('AOWarningCookie', null), followed, query('OwnedGames', [
+    { appid: 8, playtime_forever: 0 }, // Steam leaves some names out
+    { appid: 570, name: 'Dota 2', family_shared: false },
+    { appid: 1245620, name: 'ELDEN RING "Deluxe" {1}', family_shared: false },
+    { appid: 620, name: 'Portal 2', family_shared: true },
+  ])));
+  const names = M.normaliseRows(rows || []).map(row => row[1]).join(', ');
+  check('JSON block layout: reads owned games and nothing else',
+    names === 'Dota 2, ELDEN RING "Deluxe" {1}', names);
+
+  // A refresh replaces the saved library, so a partial list is worse than none.
+  check('JSON block layout: recent games are not a substitute',
+    M.parseProfileGames(page(followed)) === null);
+  check('JSON block layout: a list with nothing usable in it is a failure',
+    [[], [{ appid: 8 }]].every(games => M.parseProfileGames(page(query('OwnedGames', games))) === null));
+}
+
 // --- The largest games array wins --------------------------------------------
 //
 // Regression: a profile page carries several games arrays. "Recently played" is
@@ -223,6 +256,36 @@ function check(name, ok, detail) {
   check('the title still comes through', /Steam Community/.test(dumped));
 }
 
+// --- Diagnostics must not say whose page it is --------------------------------
+//
+// The same public issue. Steam puts the profile name in the title and opens its
+// scripts with the account. Older pages add the session id and the profile link.
+{
+  const ID = '76561198000000001';
+  const PAGES = {
+    'the current games page':
+      '<html><head><title>Steam Community :: Gordon :: Games</title></head><script id="valve-ssr-data">'
+      + `{"route":"/id/:vanityurl/games","loaderData":["{\\"steamid\\":\\"${ID}\\",\\"name\\":\\"Gordon\\"</script>`,
+    'an older page':
+      `<title>Steam Community :: Gordon</title><script>\n\tg_sessionID = "c548ad409a69478d";\n\tg_steamID = "${ID}";</script>`
+      + `<script>g_rgProfileData = {"url":"https:\\/\\/steamcommunity.com\\/id\\/gfreeman\\/","steamid":"${ID}"}</script>`,
+    'a page with the id under another key': `<script>{"owner":"${ID}"}</script>`,
+    'a page where the quote ends inside the id': `<script>${'x'.repeat(125)} ${ID}</script>`,
+  };
+  for (const [name, html] of Object.entries(PAGES)) {
+    const dumped = JSON.stringify(M.describeMarkup(html));
+    check(`no id, name or session in a report on ${name}`, !/76561|Gordon|gfreeman|c548ad/.test(dumped), dumped);
+  }
+
+  // What the page is still has to come through, or the report is no use.
+  const { title, biggestScripts } = M.describeMarkup(PAGES['the current games page']);
+  check('the report still names the page', /^Steam Community :: .+ :: Games$/.test(title), title);
+  check('the report still shows how the data starts',
+    biggestScripts[0].includes('{"route":"/id/:vanityurl/games","loaderData":["{'), biggestScripts[0]);
+  check('an error page is still recognisable',
+    M.describeMarkup('<title>Steam Community :: Error</title>').title === 'Steam Community :: Error');
+}
+
 // --- Failure modes -----------------------------------------------------------
 {
   check('unrecognised markup returns null, not an empty list',
@@ -259,7 +322,7 @@ function check(name, ok, detail) {
 
   check('builds a redirect-free profile games URL',
     M.profileGamesUrl('76561198000000001')
-      === 'https://steamcommunity.com/profiles/76561198000000001/games?tab=all');
+      === 'https://steamcommunity.com/profiles/76561198000000001/games?tab=all&l=english');
 }
 
 // --- Row normalisation -------------------------------------------------------

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.4
+// @version      3.6.5
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -75,7 +75,7 @@
   // Config
   // ---------------------------------------------------------------------------
 
-  const VERSION       = '3.6.4';
+  const VERSION       = '3.6.5';
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -85,7 +85,8 @@
   const SCAN_DEBOUNCE = 250;
   const REQ_TIMEOUT   = 30000;
 
-  const URL_GAMES_HTML = 'https://steamcommunity.com/my/games?tab=all';
+  // l=english: the page names games in its own language, and stores are matched in English.
+  const URL_GAMES_HTML = 'https://steamcommunity.com/my/games?tab=all&l=english';
   const URL_GAMES_XML  = 'https://steamcommunity.com/my/games?tab=all&xml=1';
   const URL_COMMUNITY = 'https://steamcommunity.com/';
   const URL_DEEP_PATH = 'https://steamcommunity.com/login/home/';
@@ -289,13 +290,13 @@
         'complete library and the number the badges use. (Page parsing finds fewer; ' +
         'the page ships several small lists, which is expected.)' };
     }
-    if (p.feed && p.feed.token && p.api && !p.api.ok) {
+    if (p.feed && p.feed.token && p.api && !p.api.ok && !p.feed.complete) {
       return { level: 'bad', text:
         'A token was found but the web API call failed. Check that ' +
         'api.steampowered.com is allowed \u2014 a clean reinstall registers the new ' +
         '@connect entry.' };
     }
-    if (p.feed && p.feed.gamesFound && !p.feed.token) {
+    if (p.feed && p.feed.gamesFound && !p.feed.token && !p.feed.complete) {
       return { level: 'warn', report: true, text:
         `No web API token on the page, so the library falls back to page parsing ` +
         `(${p.feed.gamesFound} games). That can be incomplete.` };
@@ -379,11 +380,15 @@
   /**
    * Pulls the games array out of the profile games page.
    *
-   * Steam has shipped two layouts, so both are handled:
-   *   modern  <div id="gameslist_config" data-profile-gameslist="{...}">
-   *   legacy  var rgGames = [ ... ];
+   * Steam keeps changing the layout, so all of them are handled:
+   *   current <script id="valve-ssr-data">{...}</script>
+   *   older   window.SSR.loaderData = [ ... ];
+   *   older   <div id="gameslist_config" data-profile-gameslist="{...}">
+   *   oldest  var rgGames = [ ... ];
    */
   function parseProfileGames(html) {
+    if (html.includes(SSR_BLOCK)) return parseOwnedGames(html);
+
     const attr = html.match(/id="gameslist_config"[^>]*?data-profile-gameslist="([^"]*)"/);
     if (attr) {
       try {
@@ -407,6 +412,29 @@
     return scavengeGames(html);
   }
 
+  const SSR_BLOCK = 'id="valve-ssr-data"';
+
+  /**
+   * The whole library, from the page Steam has served since October 2026: a JSON
+   * script holding a JSON string of query results. The page lists recent and
+   * followed games too, so only the "OwnedGames" query will do. A refresh
+   * overwrites the saved library, and a partial list would wreck it.
+   */
+  function parseOwnedGames(html) {
+    const start = html.indexOf('>', html.indexOf(SSR_BLOCK)) + 1;
+    try {
+      const page = JSON.parse(html.slice(start, html.indexOf('</script>', start)));
+      const { queries } = JSON.parse(page.renderContext.queryData);
+      const games = queries.find(q => q.queryKey[0] === 'OwnedGames').state.data
+        // Borrowed through a Steam Family is not owned. A few rows have no name.
+        .filter(game => game.name && !game.family_shared);
+      return games.length ? games : null;
+    } catch (e) {
+      warn('could not read the owned games on the page:', e.message);
+      return null;
+    }
+  }
+
   /**
    * When the games page does not parse, describe what it *does* contain so the
    * parser can be fixed without asking anyone to go spelunking in devtools.
@@ -414,17 +442,23 @@
   function describeMarkup(html) {
     const uniq = arr => Array.from(new Set(arr));
     const grab = (re, group) => uniq(Array.from(html.matchAll(re)).map(m => m[group]));
-    // Steam's games page opens its biggest script with a live strWebAPIToken,
-    // and this output is offered as a pre-filled public GitHub issue.
-    const tidy = str => str.replace(/\s+/g, ' ').trim()
-      .replace(/\bey[A-Za-z0-9._-]{20,}/g, '[redacted token]');
+    // This output is offered as a pre-filled public GitHub issue, so it must not
+    // carry a token or say whose page it is. Steam keeps the session, the account
+    // and the name side by side: quote up to the first of them, then stop.
+    const quote = (str, max) => str.slice(0, 600).replace(/\s+/g, ' ').trim()
+      .replace(/\bey[A-Za-z0-9._-]{20,}/g, '[redacted token]')
+      .replace(/\b76561\d{5,}/g, '[redacted id]')
+      .replace(/(::|steam_?id|session_?id|persona|account|avatar|\/(?:id|profiles)\\*\/(?!:)).*/i, '$1 [redacted]')
+      .slice(0, max);
 
+    // "Steam Community :: <profile name> :: Games": show only Steam's own words.
     const title = html.match(/<title>([\s\S]{0,200}?)<\/title>/i);
+    const titleParts = title ? title[1].split('::').map(part => part.trim()) : ['(no <title>)'];
 
     // Where does the weight actually sit? The biggest script blocks usually
     // hold the payload, whatever key names it uses.
     const scripts = Array.from(html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi))
-      .map(m => ({ attrs: tidy(m[1]).slice(0, 70), len: m[2].length, head: tidy(m[2].slice(0, 140)) }))
+      .map(m => ({ attrs: quote(m[1], 70), len: m[2].length, head: quote(m[2], 140) }))
       .sort((a, b) => b.len - a.len)
       .slice(0, 5);
 
@@ -435,13 +469,14 @@
     const probes = [
       'app_id', 'appid', 'appId', '"id":', '"name":', 'capsule', 'header.jpg',
       'library_600x900', 'window.__', 'self.__', 'INITIAL_STATE', 'application/json',
-      'g_rgProfileData', 'rgGames', 'IPlayerService', 'webapi_token', 'access_token',
+      'g_rgProfileData', 'rgGames', 'IPlayerService', 'webapi_token', 'access_token', 'OwnedGames',
     ];
 
     return {
       length: html.length,
-      title: title ? tidy(title[1]) : '(no <title>)',
-      opensWith: tidy(html.slice(0, 180)),
+      title: titleParts.map((part, i) =>
+        !i || /^(games|error|sign in)$/i.test(part) ? part : '[redacted]').join(' :: '),
+      opensWith: quote(html, 180),
       scriptCount: (html.match(/<script/gi) || []).length,
       biggestScripts: scripts.map(x => `len=${x.len} <script ${x.attrs}> ${x.head}`),
       cdnAppIds: `${cdnIds.length} unique (e.g. ${cdnIds.slice(0, 6).join(', ') || 'none'})`,
@@ -464,7 +499,7 @@
   }
 
   function profileGamesUrl(steamId) {
-    return `https://steamcommunity.com/profiles/${steamId}/games?tab=all`;
+    return `https://steamcommunity.com/profiles/${steamId}/games?tab=all&l=english`;
   }
 
   /**
@@ -665,8 +700,9 @@
    *
    * Order matters. The games page is ~16MB on a large account, so it is fetched
    * once and mined for two things: the web API token (preferred -- gives a
-   * complete list in a small follow-up request) and, failing that, the embedded
-   * SSR state.
+   * complete list in a small follow-up request) and, failing that, the library
+   * embedded in the page. Steam had dropped the token by December 2026, so the
+   * embedded one is what normally gets used.
    */
   async function fetchGamesFeed() {
     const steamIdFromRoot = await resolveSteamId();
@@ -1773,8 +1809,9 @@
         const rows = parseProfileGames(body);
         report.gamesFound = rows ? rows.length : null;
         report.token = parseWebApiToken(body);
+        report.complete = Boolean(rows) && body.includes(SSR_BLOCK);
         report.note = (rows ? `${rows.length} parsed from page` : 'markup not recognised')
-          + (report.token ? ', token found' : ', NO token');
+          + (report.token ? ', token found' : report.complete ? '' : ', NO token');
         if (!rows) report.hints = describeMarkup(body);
         report.steamId = steamIdFromRoot || parseProfileIdentity(body).steamId;
       }

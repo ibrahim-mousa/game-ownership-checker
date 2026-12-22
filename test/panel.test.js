@@ -23,7 +23,12 @@ function check(name, ok, detail) {
 const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
                  'runConnectionTest', 'interpretProbes', 'buildIndex', 'isProductCard',
                  'badgeHost', 'badgeCard', 'issueUrl', 'reportBody', 'refreshStats', 'scan', 'compareVersions', 'updateAvailable',
-                 'displayClassFor', 'DISPLAY_MODES', 'loadSettings', 'refresh'];
+                 'displayClassFor', 'DISPLAY_MODES', 'loadSettings', 'refresh', 'annotateProbe'];
+
+/** Steam's games page since October 2026, reduced to its owned games. */
+const gamesPage = games => '<script type="application/json" id="valve-ssr-data">' + JSON.stringify({
+  renderContext: { queryData: JSON.stringify({ queries: [{ queryKey: ['OwnedGames'], state: { data: games } }] }) },
+}) + '</script>';
 
 // --- Clicking a panel button must not close the panel ------------------------
 //
@@ -492,6 +497,12 @@ const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
   check('no token -> warns that page parsing may be incomplete',
     /incomplete/i.test(
       M.interpretProbes({ root: rootIn, deep: fine, redirect: fine, feed: feedNoToken, xml: dead, store: storeIn }).text));
+
+  const feedComplete = M.annotateProbe({ key: 'feed', ok: true, status: 200,
+    raw: { responseText: gamesPage([{ appid: 570, name: 'Dota 2' }]) } });
+  check('no token, but the whole library is on the page -> ok',
+    M.interpretProbes({ root: rootIn, deep: fine, redirect: fine, feed: feedComplete, xml: dead, store: storeIn }).level === 'ok'
+    && !/token/i.test(feedComplete.note), feedComplete.note);
 }
 
 // --- Font rules must be ones the browser accepts ------------------------------
@@ -530,9 +541,31 @@ async function checkSignInLink() {
   }
 }
 
+// --- Refresh library, end to end ---------------------------------------------
+//
+// A refresh overwrites the saved library, so a page it cannot read has to leave
+// that library alone.
+async function checkRefresh() {
+  const CASES = [
+    ['refresh reads the library off the page, without a token', [{ appid: 570, name: 'Dota 2' }], 'Dota 2'],
+    ['a refresh that finds no library keeps the saved one', [], 'Saved'],
+  ];
+  for (const [name, games, want] of CASES) {
+    installGlobals({ xhr: opts => setTimeout(() => opts.onload({
+      status: 200, finalUrl: opts.url, responseText: opts.url.includes('/games') ? gamesPage(games) : '' }), 0) });
+    const M = loadUserscript(EXPORTS);
+    M.state.record = { games: [[1, 'Saved']], syncedAt: 0 };
+    M.mountUI();
+    await M.refresh({ silent: true });
+    check(name, M.state.record.games[0][1] === want && Boolean(M.state.error) === (want === 'Saved'),
+      JSON.stringify(M.state.error));
+  }
+}
+
 // --- The test runs to completion and renders its results ---------------------
 (async () => {
   await checkSignInLink();
+  await checkRefresh();
 
   installGlobals();
   const M = loadUserscript(EXPORTS);

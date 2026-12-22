@@ -59,8 +59,8 @@ request is made **as you**:
 
 | Endpoint | Gives us |
 | --- | --- |
-| `steamcommunity.com/my/games?tab=all` | the page that carries a web API token |
-| `api.steampowered.com/…/GetOwnedGames` | your library, using that token |
+| `steamcommunity.com/my/games?tab=all` | your library, from the data inside the page |
+| `api.steampowered.com/…/GetOwnedGames` | the same list, if the page carries a web API token (Steam had dropped it by December 2026) |
 | `store.steampowered.com/dynamicstore/userdata/` | owned appids (optional supplement) |
 
 This means **private libraries work** — you do not have to make your game
@@ -180,7 +180,7 @@ node test/run.js
 | --- | --- |
 | [`meta.test.js`](test/meta.test.js) | release hygiene: version sync, update URLs, `@connect` coverage, grants |
 | [`matcher.test.js`](test/matcher.test.js) | normalisation, tiers, aliases — and the false positives each guard exists to prevent |
-| [`parser.test.js`](test/parser.test.js) | scraping Steam's profile page, both layouts, and the failure modes that must not look like an empty library |
+| [`parser.test.js`](test/parser.test.js) | scraping Steam's profile page, every layout so far, and the failure modes that must not look like an empty library |
 | [`panel.test.js`](test/panel.test.js) | the UI and the page selectors against a small DOM stub, including interaction bugs a syntax check cannot see |
 
 The "must **not** match" cases are the important half. If you change
@@ -198,7 +198,8 @@ and explains the result in plain English.
 
 When something needs reporting, the panel shows a **Report this on GitHub**
 link that opens a pre-filled issue — script version, browser, every probe
-result and the page structure. No copying tables by hand.
+result and the page structure. No copying tables by hand. Your Steam ID, profile
+name and session are left out, because issues are public.
 
 A `200` from Steam proves nothing on its own — signed out, Steam answers `200`
 with a login page or an empty payload — so the test reads response *bodies*:
