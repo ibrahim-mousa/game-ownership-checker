@@ -1,5 +1,5 @@
 import { refresh } from './actions.js';
-import { addStyle } from './browser.js';
+import { addStyle, pageWindow } from './browser.js';
 import { log, STALE_AFTER, VERSION, warn } from './config.js';
 import { api } from './console.js';
 import { buildIndex } from './matching/match.js';
@@ -30,11 +30,9 @@ async function init() {
     refresh({ silent: true });
   }
 
-  // Violentmonkey/Tampermonkey sandbox the script when any @grant is used, so
-  // plain `window` is a proxy the page console cannot see. unsafeWindow is the
-  // real page window. Firefox can refuse the assignment across the Xray
-  // boundary, which is why the connection test also lives in the panel UI.
-  const pageWindow = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
+  // The page console only sees the page's own window. Firefox can refuse the
+  // assignment across the Xray boundary, which is why the connection test also
+  // lives in the panel UI.
   let exposed = false;
   for (const target of [pageWindow, window]) {
     try {

@@ -60,12 +60,14 @@
 .steamowned-launcher--connected .steamowned-launcher__icon{color:#5ba32b}
 
 .steamowned-panel{
-  width:288px;margin-bottom:10px;border-radius:8px;overflow:hidden;
+  width:288px;margin-bottom:10px;border-radius:8px;
+  max-height:calc(100vh - 80px);overflow:hidden auto; /* it grows upwards, so a small screen would cut off the top */
   background:#12212f;border:1px solid rgba(102,192,244,.22);
   box-shadow:0 12px 34px rgba(0,0,0,.55);color:#c7d5e0;
 }
 .steamowned-panel[hidden]{display:none}
 .steamowned-panel__body{padding:16px}
+.steamowned-panel__body + .steamowned-panel__body{border-top:1px solid rgba(199,213,224,.12)}
 
 .steamowned-update{
   display:flex;align-items:center;gap:7px;

@@ -1,7 +1,8 @@
 # Owned on Steam
 
 A userscript that tells you which games you already own on Steam while you
-browse Humble Bundle or GOG — before you buy one twice.
+browse Humble Bundle or GOG — before you buy one twice. It can also save your
+Humble library, keys and expiry dates included, as a spreadsheet.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
@@ -45,7 +46,38 @@ page to notice the mistake. A wrong badge is visible and correctable; a wrongly
 hidden card is neither. The rotating banners on GOG's home page are dimmed too:
 the carousel would keep turning to an empty space.
 
-Your library is cached locally and refreshed automatically once a day.
+### Download your Humble library
+
+Open [your library on Humble](https://www.humblebundle.com/home/library), click
+**Download library** in the bottom-right corner, then **Download CSV**. The file
+opens in Excel, Google Sheets or LibreOffice, with one row per key:
+
+| Column | What it says |
+| --- | --- |
+| **Status** | *Not revealed*, *Revealed*, *Expired*, *Gifted*, *Preorder*, *Out of stock*, … *Redeemed* means it went straight to a linked account, such as Epic, so there is no key. |
+| **Key** | the key, once you have revealed it on Humble |
+| **Expires** | reveal the key before this date, if Humble gives one |
+| **Already on Steam** | *Yes*, *No*, or *Base game* if you own another edition; blank until you connect Steam |
+
+The other columns are the game, its bundle, the platform and a link to its page.
+Books and other downloads are in there too. Humble only knows that a key was
+revealed, not whether you used it: *Revealed* but not on Steam may be a key you
+forgot. If Excel puts everything in one column, open the file with *Data → From
+Text/CSV* instead.
+
+- **It never reveals a key.** It only reads the list, because revealing can cost
+  you a refund or the chance to gift the key.
+- **It saves what the page lists.** Search for something first and you get just
+  that. For everything, clear the search and turn on *Show redeemed* under
+  *Sort & Filter*.
+- **Keep the file private:** anyone who has it can use your unused keys. The script
+  puts them in the file and nowhere else.
+- **Big libraries are fine.** The script asks Humble for the list the way its own
+  page does, but for 800 items at a time instead of 50, so 6,000 items take 10 to 20
+  requests instead of 120. It sends at most one a second, and settles for fewer items
+  at a time if Humble refuses. Keep the tab open until it is done.
+
+Your Steam library is cached locally and refreshed automatically once a day.
 
 **Updates are automatic.** Your userscript manager polls the script and installs
 new versions. The panel also shows a one-line notice when a newer version is
@@ -160,7 +192,8 @@ src/
   config.js               addresses, storage keys, timings
   state.js                shared state; changing it redraws the panel
   settings.js             Normal / Dimmed / Hidden
-  actions.js              refresh, disconnect
+  actions.js              refresh, disconnect, download
+  library-csv.js          turns your Humble library into a CSV file
   browser.js              storage and web requests, through the userscript manager
   update-check.js         tells you when a newer version is out
   console.js              steamowned.diagnose() and friends
@@ -175,6 +208,7 @@ src/
   stores/
     index.js              the list of stores, and what they share
     humble.js             Humble's selectors: start here for a broken page
+    humble-library.js     asks Humble for the list on its library page
     gog.js                GOG's selectors: the same
   page/
     scan.js               walks the page, again whenever it changes
@@ -219,6 +253,10 @@ as an ordered list of candidate selectors, so fixing a page usually means adding
 selector. Run `steamowned.diagnose()` to see which selectors match on the page you are
 looking at.
 
+The library download has no selectors: it copies the request Humble's page sends for
+its list and repeats that with other numbers in it. If Humble changes that request or
+its answer, fix [`src/stores/humble-library.js`](src/stores/humble-library.js).
+
 ### Adding a store
 
 1. Write `src/stores/<store>.js`: its address, what a link to a game looks like, the
@@ -253,6 +291,7 @@ The suites load the built file, so they test exactly what people install.
 | [`meta.test.js`](test/meta.test.js) | release hygiene: version sync, update URLs, `@connect` coverage, grants |
 | [`matcher.test.js`](test/matcher.test.js) | normalisation, tiers, aliases — and the false positives each guard exists to prevent |
 | [`parser.test.js`](test/parser.test.js) | scraping Steam's profile page, every layout so far, and the failure modes that must not look like an empty library |
+| [`library.test.js`](test/library.test.js) | the Humble library download: what each row says, refusals and incomplete lists, and keys staying in the file |
 | [`panel.test.js`](test/panel.test.js) | the UI and the page selectors against a small DOM stub, including interaction bugs a syntax check cannot see |
 
 The "must **not** match" cases are the important half. If you change

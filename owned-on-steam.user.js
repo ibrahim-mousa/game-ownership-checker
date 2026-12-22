@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.7.0
+// @version      3.8.0
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -48,7 +48,7 @@
 (function () {
   'use strict';
 
-  const VERSION       = '3.7.0'; // filled in by the build, from header.txt
+  const VERSION       = '3.8.0'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -74,6 +74,10 @@
   const warn = (...a) => console.warn(LOG, ...a);
 
   const GMAPI = (typeof GM !== 'undefined') ? GM : null;
+
+  // Violentmonkey/Tampermonkey sandbox the script when any @grant is used, so
+  // plain `window` is a proxy. This is the window the page itself uses.
+  const pageWindow = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : globalThis;
 
   async function storageGet(key) {
     try {
@@ -184,6 +188,14 @@
         onabort:   r => reject(new Error(describeFailure('Request aborted for', r, host))),
       });
     });
+  }
+
+  /** Hands the browser a text file to download. */
+  function saveFile(name, text) {
+    // \ufeff tells Excel the text is UTF-8; without it, accents turn into garbage.
+    const url = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv' }));
+    Object.assign(document.createElement('a'), { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000); // some browsers read it after the click
   }
 
   function addStyle(css) {
@@ -456,12 +468,76 @@
     return null;
   }
 
+  const LIBRARY_URL = 'https://www.humblebundle.com/home/library/';
+  const COLUMNS = ['Game', 'Bundle', 'Platform', 'Status', 'Key', 'Expires', 'Already on Steam', 'Link'];
+
+  /** The same order in which Humble's page decides what to show. */
+  function keyStatus(key) {
+    if (key.giftStatus === 'gifted')      return 'Gifted';
+    if (key.redemptionData?.keyFormatted) return 'Revealed';
+    if (key.redeemedAt)                   return 'Redeemed'; // went straight to a linked account: there is no key
+    if (key.expired)                      return 'Expired';
+    if (key.preOrdered)                   return 'Preorder';
+    if (key.outOfStock)                   return 'Out of stock';
+    return key.redeemable ? 'Not revealed' : 'Not available';
+  }
+
+  /** Humble sends a plain date or an exact moment. A moment becomes the date it falls on here. */
+  function localDate(value) {
+    if (!value || /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    return new Date(value).toLocaleDateString('sv'); // Swedish dates look like 2026-12-31
+  }
+
+  function onSteam(index, title) {
+    if (!index) return '';
+    const match = matchProduct(index, title);
+    if (!match) return 'No';
+    return match.certain ? 'Yes' : 'Base game';
+  }
+
+  /** One row per key, and one for the downloads if there are any. */
+  function rowsFor(item, index) {
+    const { keys = [], downloads = [] } = item.entitlements ?? {};
+    const isGroup = item.itemType === 'entitlement-group';
+    const opens = isGroup || (keys[0] ?? downloads[0])?.redeemable; // Humble has no page for the rest
+    const link = opens ? `${LIBRARY_URL}${isGroup ? 'group' : 'content'}/${item.id}` : '';
+
+    const rows = keys.map(key => {
+      const title = (keys.length > 1 && key.title) || item.title;
+      const code = key.redemptionData?.keyFormatted;
+      // The date is the deadline for revealing a key, so afterwards it means nothing.
+      const expires = code || key.redeemedAt ? '' : localDate(key.unavailableAfter);
+      return [title, item.subTitle, key.type, keyStatus(key), code, expires, onSteam(index, title), link];
+    });
+    if (downloads.length) {
+      const files = downloads.flatMap(d => d.downloads ?? []);
+      const platforms = [...new Set(files.map(f => f.platform))].join(', ');
+      rows.push([item.title, item.subTitle, platforms, 'Download', '', '', '', link]);
+    }
+    // A whole month of Humble Choice, for example: the list does not say what is in it.
+    if (!rows.length) rows.push([item.title, item.subTitle, '', 'See link', '', '', '', link]);
+    return rows;
+  }
+
+  function csvCell(value) {
+    let text = String(value ?? '');
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`; // a spreadsheet would run it as a formula
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  }
+
+  /** @param index your Steam library, or null if it is not connected */
+  function libraryCsv(items, index) {
+    const rows = [COLUMNS, ...items.flatMap(item => rowsFor(item, index))];
+    return rows.map(row => row.map(csvCell).join(',') + '\r\n').join('');
+  }
+
   const DEFAULT_SETTINGS = { ownedDisplay: 'normal' };
 
   /** What the script knows right now. Read it anywhere, but change it with setState(). */
   const state = {
     record: null, index: null, syncing: false, error: null,
     testing: false, test: null, latestVersion: null,
+    download: null, // { page, pages } while it runs, then { saved, total } or { error }
     settings: Object.assign({}, DEFAULT_SETTINGS),
     stats: { seen: 0, owned: 0, hidden: 0 },
   };
@@ -539,6 +615,9 @@
     // /humble-holiday-sale-2026), so this says what a game looks like, not what a
     // tile does.
     productPath: /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i,
+
+    // Your own games: the panel offers them as a file here.
+    libraryPath: '/home/library',
 
     // The title on a game's own page.
     heading: '.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2',
@@ -1251,6 +1330,126 @@
     } catch { return null; }
   }
 
+  // Reads the list on Humble's library page (/home/library, the "Purchased" tab).
+  //
+  // The page lists 50 items at a time, which takes minutes for a big library. So
+  // this copies the request the page sends for its list, and repeats it for more
+  // items at a time. It asks for the list and nothing else: it opens no game, and
+  // so reveals no key.
+  //
+  // Do not make the page itself load more. It sends the list it shows back with its
+  // next request, and Humble's server refuses a request over 1 MB. The page then
+  // replaces itself with an error.
+
+  // From one request to the next. Humble's terms: no faster than a person could click.
+  // That is one a second, and the page needs a moment to send the ones we make it send.
+  const PAUSE = 1200;
+
+  const MOST = 800;  // items at a time. Halved each time Humble refuses, down to...
+  const FEWEST = 50; // ...what its own page asks for
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  /** What Humble's page passes to fetch() for its list. It does so when the page number in its address changes. */
+  async function copyRequest() {
+    const { fetch, history } = pageWindow;
+    const start = location.href;
+    const other = new URL(start);
+    other.searchParams.set('page', other.searchParams.get('page') === '2' ? 1 : 2);
+
+    const request = await new Promise(resolve => {
+      pageWindow.fetch = (...args) => {
+        const form = args[1]?.body;
+        if (form instanceof pageWindow.FormData && [...form.keys()].some(name => name.endsWith('_limit'))) resolve(args);
+        return fetch(...args);
+      };
+      history.replaceState(null, '', other.href);
+      setTimeout(resolve, 10000); // there is no list on the page
+    });
+    pageWindow.fetch = fetch;
+
+    await sleep(PAUSE);
+    if (location.href === other.href) history.replaceState(null, '', start); // unless you went elsewhere
+    await sleep(PAUSE);
+    if (!request) throw new Error('Humble did not show your games. Reload the page, wait for the list, then try again.');
+    return request;
+  }
+
+  /** Reads React's notation, in which a text that starts with "$" stands for something else. */
+  function fromReact(json, list = JSON.parse(json)) {
+    return JSON.parse(json, (_key, value) => {
+      if (typeof value !== 'string' || value[0] !== '$') return value;
+      if (value[1] === '$') return value.slice(1); // "$$5 Game" is the text "$5 Game"
+      if (value[1] === 'D') return value.slice(2); // a date
+      const [, ...path] = value.split(':');
+      if (!path.length) return undefined; // "$undefined"
+      const same = path.reduce((at, key) => at[key], list); // "$1:results:0:entitlements": the same as over there
+      return fromReact(JSON.stringify(same), list);
+    });
+  }
+
+  /** Repeats the page's request with some fields changed. */
+  async function askAgain([url, options], fields) {
+    const body = new pageWindow.FormData();
+    // The names look like "_1_page". Keep their order: Humble ignores the fields otherwise.
+    for (const [name, value] of options.body) body.append(name, fields[name.split('_').pop()] ?? value);
+
+    const answer = await pageWindow.fetch(url, { ...options, body, signal: AbortSignal.timeout(REQ_TIMEOUT) });
+    const text = await answer.text();
+    // The list takes up the rest of its line. React may put a long text right in front of it.
+    const start = text.indexOf('{"results":[');
+    if (start < 0) throw new Error(/"error":"(\w+)"/.exec(text)?.[1] ?? `error ${answer.status}`);
+    try {
+      return fromReact(text.slice(start).split('\n', 1)[0]);
+    } catch {
+      throw new Error('unreadable answer'); // the browser's own message quotes the answer, keys and all
+    }
+  }
+
+  /** Every item in the list, with the search and filters the page has on right now. */
+  async function readLibrary(onProgress) {
+    const request = await copyRequest();
+    const items = new Map();
+    let total = 0;
+
+    async function readAll(sort) {
+      let size = MOST;
+      let page = 1;
+      let pages = Math.ceil(total / size) || 1;
+      while (page <= pages) {
+        onProgress({ page, pages, again: Boolean(sort) });
+        const pause = sleep(PAUSE);
+        let problem;
+        const list = await askAgain(request, { page, limit: size, cursor: (page - 1) * size, sort }).catch(err => {
+          problem = err.message;
+          warn(`Humble did not send ${size} items at a time:`, problem);
+        });
+        await pause;
+
+        if (list) {
+          for (const item of list.results) items.set(item.id, item);
+          total = list.pagination.totalDocs;
+          pages = list.pagination.totalPages;
+          page++;
+        } else if (size === FEWEST) {
+          throw new Error(`Humble did not send your games (${problem}). Reload the page, then try again.`);
+        } else { // go on from here with half as many at a time
+          size /= 2;
+          page = page * 2 - 1;
+          pages *= 2;
+        }
+      }
+    }
+
+    // Whatever there is by the time something fails is still worth saving.
+    const unlessEmpty = err => { if (!items.size) throw err; };
+    await readAll().catch(unlessEmpty);
+    // Where one page ends and the next begins, Humble can leave items out. In another order they turn up.
+    if (items.size < total) await readAll('zToA').catch(unlessEmpty);
+    if (!total) throw new Error('The list on this page is empty, so there is nothing to save.');
+    return { items: [...items.values()], total };
+  }
+
   async function refresh({ silent = false } = {}) {
     if (state.syncing) return;
     setState({ syncing: true, error: null });
@@ -1279,6 +1478,22 @@
     await storageDel(STORE_KEY);
     setState({ record: null, index: null, error: null });
     clearPageMarks();
+  }
+
+  /** Saves the list on Humble's library page as a CSV file. */
+  async function downloadLibrary() {
+    if (state.download?.pages) return;
+
+    try {
+      setState({ download: { page: 1, pages: 1 } });
+      const { items, total } = await readLibrary(progress => setState({ download: progress }));
+      // The keys go into the file and nowhere else: not into the state, not into the log.
+      saveFile(`humble-library-${new Date().toLocaleDateString('sv')}.csv`, libraryCsv(items, state.index));
+      setState({ download: { saved: items.length, total } });
+    } catch (err) {
+      warn('library download failed:', err);
+      setState({ download: { error: err.message } });
+    }
   }
 
   /**
@@ -1756,18 +1971,23 @@
   function openPanel()  { els.panel.hidden = false; renderPanel(); }
   function closePanel() { els.panel.hidden = true; }
 
+  /** Humble's library page. Browsing there does not reload the page, so ask each time. */
+  function onLibraryPage() { return location.pathname === store.libraryPath; }
+
   function renderPanel() {
     const rec = state.record;
 
     els.launcher.classList.toggle('steamowned-launcher--connected', !!rec);
     els.launcherLabel.textContent =
       state.syncing            ? 'Syncing…' :
+      onLibraryPage()          ? downloadLabel('Download library') :
       !rec                     ? 'Connect Steam' :
       state.stats.owned > 0    ? `${formatCount(state.stats.owned)} owned here` :
                                  'Steam library';
 
     els.panel.textContent = '';
     if (updateAvailable()) els.panel.appendChild(updateNotice());
+    if (onLibraryPage()) els.panel.appendChild(downloadView());
     els.panel.appendChild(rec ? connectedView(rec) : connectView());
   }
 
@@ -1785,6 +2005,41 @@
     },
       h('span', { class: 'steamowned-update__dot' }),
       h('span', { text: `Version ${state.latestVersion} available \u2014 update` }));
+  }
+
+  function downloadLabel(idle) {
+    const { page, pages, again } = state.download ?? {};
+    if (!pages) return idle;
+    if (pages === 1) return 'Reading your library…'; // how many parts is not known at first
+    return `${again ? 'Checking' : 'Reading'} part ${page} of ${pages}…`;
+  }
+
+  function downloadView() {
+    const { pages, saved, total, error } = state.download ?? {};
+    const body = h('div', { class: 'steamowned-panel__body' });
+
+    body.appendChild(h('h2', { class: 'steamowned-title', text: 'Download your Humble library' }));
+    body.appendChild(h('p', { class: 'steamowned-copy', text:
+      'Saves the list on this page as a spreadsheet (CSV): status, key, expiry date and ' +
+      'whether you own it on Steam. Your search and filters apply. It never reveals a key.' }));
+
+    if (error) {
+      body.appendChild(h('div', { class: 'steamowned-alert' }, h('span', { text: error })));
+    }
+    if (saved != null) {
+      body.appendChild(h('p', { class: 'steamowned-copy', text:
+        `Saved ${formatCount(saved)} ${saved === 1 ? 'item' : 'items'}. The file has your keys in it, so keep it private.`
+        + (saved < total ? ` Humble counts ${formatCount(total)}, so some may be missing: try again later.` : '') }));
+    }
+
+    const button = h('button', {
+      class: 'steamowned-btn steamowned-btn--primary', type: 'button',
+      text: downloadLabel('Download CSV'),
+      onclick: downloadFromPanel,
+    });
+    if (pages) button.disabled = true;
+    body.appendChild(h('div', { class: 'steamowned-actions' }, button));
+    return body;
   }
 
   function displayControl() {
@@ -1827,6 +2082,11 @@
   async function refreshFromPanel() {
     await refresh();
     if (state.error) openPanel();
+  }
+
+  async function downloadFromPanel() {
+    await downloadLibrary();
+    if (state.download.error && onLibraryPage()) openPanel(); // elsewhere it would open without a word about it
   }
 
   function connectView() {
@@ -2049,12 +2309,14 @@
 .steamowned-launcher--connected .steamowned-launcher__icon{color:#5ba32b}
 
 .steamowned-panel{
-  width:288px;margin-bottom:10px;border-radius:8px;overflow:hidden;
+  width:288px;margin-bottom:10px;border-radius:8px;
+  max-height:calc(100vh - 80px);overflow:hidden auto; /* it grows upwards, so a small screen would cut off the top */
   background:#12212f;border:1px solid rgba(102,192,244,.22);
   box-shadow:0 12px 34px rgba(0,0,0,.55);color:#c7d5e0;
 }
 .steamowned-panel[hidden]{display:none}
 .steamowned-panel__body{padding:16px}
+.steamowned-panel__body + .steamowned-panel__body{border-top:1px solid rgba(199,213,224,.12)}
 
 .steamowned-update{
   display:flex;align-items:center;gap:7px;
@@ -2163,11 +2425,9 @@
       refresh({ silent: true });
     }
 
-    // Violentmonkey/Tampermonkey sandbox the script when any @grant is used, so
-    // plain `window` is a proxy the page console cannot see. unsafeWindow is the
-    // real page window. Firefox can refuse the assignment across the Xray
-    // boundary, which is why the connection test also lives in the panel UI.
-    const pageWindow = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
+    // The page console only sees the page's own window. Firefox can refuse the
+    // assignment across the Xray boundary, which is why the connection test also
+    // lives in the panel UI.
     let exposed = false;
     for (const target of [pageWindow, window]) {
       try {

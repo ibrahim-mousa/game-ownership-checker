@@ -13,6 +13,9 @@ export const humble = {
   // tile does.
   productPath: /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i,
 
+  // Your own games: the panel offers them as a file here.
+  libraryPath: '/home/library',
+
   // The title on a game's own page.
   heading: '.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2',
 

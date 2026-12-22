@@ -2,6 +2,10 @@ import { REQ_TIMEOUT, warn } from './config.js';
 
 const GMAPI = (typeof GM !== 'undefined') ? GM : null;
 
+// Violentmonkey/Tampermonkey sandbox the script when any @grant is used, so
+// plain `window` is a proxy. This is the window the page itself uses.
+export const pageWindow = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : globalThis;
+
 export async function storageGet(key) {
   try {
     if (typeof GM_getValue === 'function') return await GM_getValue(key, null);
@@ -111,6 +115,14 @@ export function request(url) {
       onabort:   r => reject(new Error(describeFailure('Request aborted for', r, host))),
     });
   });
+}
+
+/** Hands the browser a text file to download. */
+export function saveFile(name, text) {
+  // \ufeff tells Excel the text is UTF-8; without it, accents turn into garbage.
+  const url = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv' }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000); // some browsers read it after the click
 }
 
 export function addStyle(css) {

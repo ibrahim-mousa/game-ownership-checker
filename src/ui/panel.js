@@ -1,10 +1,11 @@
-import { disconnectLibrary, refresh } from '../actions.js';
+import { disconnectLibrary, downloadLibrary, refresh } from '../actions.js';
 import { URL_LOGIN, URL_SCRIPT, VERSION } from '../config.js';
 import { steamIcon } from '../page/badge.js';
 import { rescanAll } from '../page/scan.js';
 import { DISPLAY_MODES, saveSettings } from '../settings.js';
 import { onStateChange, setState, state } from '../state.js';
 import { issueUrl, reportBody, runConnectionTest } from '../steam/connection-test.js';
+import { store } from '../stores/index.js';
 import { updateAvailable } from '../update-check.js';
 
 const els = {};
@@ -71,18 +72,23 @@ function togglePanel() { els.panel.hidden ? openPanel() : closePanel(); }
 function openPanel()  { els.panel.hidden = false; renderPanel(); }
 function closePanel() { els.panel.hidden = true; }
 
+/** Humble's library page. Browsing there does not reload the page, so ask each time. */
+function onLibraryPage() { return location.pathname === store.libraryPath; }
+
 function renderPanel() {
   const rec = state.record;
 
   els.launcher.classList.toggle('steamowned-launcher--connected', !!rec);
   els.launcherLabel.textContent =
     state.syncing            ? 'Syncing…' :
+    onLibraryPage()          ? downloadLabel('Download library') :
     !rec                     ? 'Connect Steam' :
     state.stats.owned > 0    ? `${formatCount(state.stats.owned)} owned here` :
                                'Steam library';
 
   els.panel.textContent = '';
   if (updateAvailable()) els.panel.appendChild(updateNotice());
+  if (onLibraryPage()) els.panel.appendChild(downloadView());
   els.panel.appendChild(rec ? connectedView(rec) : connectView());
 }
 
@@ -100,6 +106,41 @@ function updateNotice() {
   },
     h('span', { class: 'steamowned-update__dot' }),
     h('span', { text: `Version ${state.latestVersion} available \u2014 update` }));
+}
+
+function downloadLabel(idle) {
+  const { page, pages, again } = state.download ?? {};
+  if (!pages) return idle;
+  if (pages === 1) return 'Reading your library…'; // how many parts is not known at first
+  return `${again ? 'Checking' : 'Reading'} part ${page} of ${pages}…`;
+}
+
+function downloadView() {
+  const { pages, saved, total, error } = state.download ?? {};
+  const body = h('div', { class: 'steamowned-panel__body' });
+
+  body.appendChild(h('h2', { class: 'steamowned-title', text: 'Download your Humble library' }));
+  body.appendChild(h('p', { class: 'steamowned-copy', text:
+    'Saves the list on this page as a spreadsheet (CSV): status, key, expiry date and ' +
+    'whether you own it on Steam. Your search and filters apply. It never reveals a key.' }));
+
+  if (error) {
+    body.appendChild(h('div', { class: 'steamowned-alert' }, h('span', { text: error })));
+  }
+  if (saved != null) {
+    body.appendChild(h('p', { class: 'steamowned-copy', text:
+      `Saved ${formatCount(saved)} ${saved === 1 ? 'item' : 'items'}. The file has your keys in it, so keep it private.`
+      + (saved < total ? ` Humble counts ${formatCount(total)}, so some may be missing: try again later.` : '') }));
+  }
+
+  const button = h('button', {
+    class: 'steamowned-btn steamowned-btn--primary', type: 'button',
+    text: downloadLabel('Download CSV'),
+    onclick: downloadFromPanel,
+  });
+  if (pages) button.disabled = true;
+  body.appendChild(h('div', { class: 'steamowned-actions' }, button));
+  return body;
 }
 
 function displayControl() {
@@ -142,6 +183,11 @@ async function setDisplayMode(mode) {
 async function refreshFromPanel() {
   await refresh();
   if (state.error) openPanel();
+}
+
+async function downloadFromPanel() {
+  await downloadLibrary();
+  if (state.download.error && onLibraryPage()) openPanel(); // elsewhere it would open without a word about it
 }
 
 function connectView() {
