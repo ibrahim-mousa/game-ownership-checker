@@ -18,6 +18,16 @@
 .steamowned-badge--inline{position:static;margin:10px 0 0;display:inline-flex}
 /* Ranked rows have a 142px thumbnail: the label only fits without the icon. */
 [data-testid="product-row-image"] .steamowned-badge__icon{display:none}
+/* GOG's own labels ("GOOD OLD GAME") reach into the top of the picture. */
+.product-tile .steamowned-badge{top:auto; bottom:8px}
+/* Its list rows have an 80px picture: the label only fits on two lines. */
+.product-tile--list .steamowned-badge{
+  right:0; bottom:0; left:0; padding:3px 0;
+  justify-content:center; text-align:center; white-space:normal;
+}
+.product-tile--list .steamowned-badge__icon{display:none}
+/* On a game's page the genres come right after the title. */
+.productcard-basics .steamowned-badge{margin:0 0 10px}
 
 /* Card treatments. The badge dims along with the card: opacity and filter on an
    ancestor apply to its whole subtree, and a child cannot be made more opaque
@@ -36,7 +46,7 @@
 :has(> :only-child > .steamowned-hide:only-child){display:none !important}
 
 .steamowned-root{position:fixed;right:18px;bottom:18px;z-index:2147483000;
-  font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif}
+  font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif;line-height:1.5}
 
 .steamowned-launcher{
   display:flex;align-items:center;gap:7px;margin-left:auto;

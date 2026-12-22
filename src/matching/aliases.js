@@ -2,10 +2,10 @@
 // suffixes. Anything else a human decides here, so every non-obvious match in
 // this script is one a reviewer can check.
 //
-//   key    the Humble title, run through normalize()
+//   key    the store's title, run through normalize()
 //   value  a Steam appid (number, most precise), or a normalized Steam title
 //
-// To add one: open the Humble page, run steamowned.unmatched() in the console and
+// To add one: open the store's page, run steamowned.unmatched() in the console and
 // copy the `normalized` column as the key. Find the appid in the Steam store
 // URL (store.steampowered.com/app/<APPID>/). Add a comment saying why.
 // Please add a case to test/matcher.test.js too.
@@ -30,4 +30,18 @@ export const ALIASES = {
   // name can lag the store name, and no normalisation bridges a missing word.
   'dying light 2 stay human': 534380,
   'dying light 2 stay human reloaded edition': 534380,
+
+  // GOG drops the subtitle Steam keeps.
+  'fallout': 38400,                          // "Fallout: A Post Nuclear Role Playing Game"
+  'fallout 2': 38410,                        // "Fallout 2: A Post Nuclear Role Playing Game"
+  'fallout tactics': 38420,                  // "Fallout Tactics: Brotherhood of Steel"
+  'the witcher enhanced edition': 20900,     // "The Witcher: Enhanced Edition Director's Cut"
+
+  // The same games under another name on GOG.
+  'assassins creed directors cut': 15100,    // "Assassin's Creed: Director's Cut Edition"
+  'bioshock remastered': 409710,             // "BioShock: Legacy Edition"
+  'bioshock 2 remastered': 409720,           // "BioShock 2: Legacy Edition"
+  'doom 2016': 379720,                       // "DOOM"
+  'gothic': 65540,                           // "Gothic 1 Classic"
+  'zeus poseidon acropolis': 566050,         // "Zeus + Poseidon"
 };

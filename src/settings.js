@@ -34,10 +34,11 @@ export async function saveSettings() {
  * some version of this" -- hiding it would silently remove a game you might
  * not actually own, with no way to notice the match was wrong. Those are
  * dimmed instead: still on the page, still explaining themselves on hover.
+ * So are cards that would leave a hole behind (neverHide).
  */
-export function displayClassFor(match) {
+export function displayClassFor(match, neverHide) {
   const mode = state.settings.ownedDisplay;
   if (mode === 'dimmed') return 'steamowned-dim';
-  if (mode === 'hidden') return match.certain ? 'steamowned-hide' : 'steamowned-dim';
+  if (mode === 'hidden') return match.certain && !neverHide ? 'steamowned-hide' : 'steamowned-dim';
   return null;
 }

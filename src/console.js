@@ -4,10 +4,10 @@ import { LOG, URL_GAMES_XML, VERSION } from './config.js';
 import { matchProduct } from './matching/match.js';
 import { normalize, stripEditions } from './matching/titles.js';
 import { VOID_TAGS } from './page/badge.js';
-import { extractAppId, pick, rescanAll } from './page/scan.js';
+import { extractAppId, rescanAll } from './page/scan.js';
 import { state } from './state.js';
 import { runConnectionTest } from './steam/connection-test.js';
-import { ADAPTERS, cardHref, isProductCard } from './stores/humble.js';
+import { cardHref, cardTitle, isProductCard, store } from './stores/index.js';
 
 export const api = {
   version: VERSION,
@@ -53,18 +53,17 @@ export const api = {
 
   diagnose() {
     const rows = [];
-    for (const adapter of ADAPTERS) {
+    for (const adapter of store.adapters) {
       for (const sel of adapter.cards) {
         const nodes = document.querySelectorAll(sel);
         if (!nodes.length) { rows.push({ adapter: adapter.name, selector: sel, cards: 0, titled: 0, sample: '' }); continue; }
         let titled = 0, products = 0, sample = '';
         nodes.forEach(n => {
-          const t = pick(n, adapter.titles);
-          if (t && t.textContent.trim()) {
-            titled++;
-            if (isProductCard(n)) products++;
-            if (!sample) sample = t.textContent.trim();
-          }
+          const title = cardTitle(n, adapter);
+          if (!title) return;
+          titled++;
+          if (isProductCard(n)) products++;
+          if (!sample) sample = title;
         });
         rows.push({ adapter: adapter.name, selector: sel, cards: nodes.length, titled, products, sample });
       }
@@ -79,11 +78,10 @@ export const api = {
     const rows = [];
     const seen = new Set();
 
-    for (const adapter of ADAPTERS) {
+    for (const adapter of store.adapters) {
       for (const sel of adapter.cards) {
         document.querySelectorAll(sel).forEach(card => {
-          const titleEl = pick(card, adapter.titles);
-          const title = titleEl && titleEl.textContent.trim();
+          const title = cardTitle(card, adapter);
           if (!title || seen.has(title)) return;
           if (!isProductCard(card)) return; // tiles are excluded by design
           if (matchProduct(state.index, title, extractAppId(card))) return;

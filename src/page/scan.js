@@ -1,16 +1,8 @@
 import { log, SCAN_DEBOUNCE } from '../config.js';
 import { matchProduct } from '../matching/match.js';
 import { setState, state } from '../state.js';
-import { ADAPTERS, isProductCard, PRODUCT_PATH } from '../stores/humble.js';
+import { cardTitle, isProductCard, store } from '../stores/index.js';
 import { badgeCard, makeBadge } from './badge.js';
-
-export function pick(root, selectors) {
-  for (const sel of selectors) {
-    const el = root.querySelector(sel);
-    if (el) return el;
-  }
-  return null;
-}
 
 export function extractAppId(el) {
   const read = (node) => {
@@ -44,7 +36,7 @@ export function extractAppId(el) {
 function refreshStats() {
   const stats = {
     seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
-    owned: document.querySelectorAll('.steamowned-badge').length,
+    owned: document.querySelectorAll('.steamowned-badge:not(.steamowned-badge--preview)').length,
     hidden: document.querySelectorAll('.steamowned-hide').length,
   };
   // Redrawing the panel changes the page, and that starts another scan. Without
@@ -56,7 +48,7 @@ export function scan() {
   if (!state.index) return;
   let fresh = 0;
 
-  for (const adapter of ADAPTERS) {
+  for (const adapter of store.adapters) {
     for (const cardSel of adapter.cards) {
       document.querySelectorAll(cardSel).forEach(card => {
         // Humble re-renders cards in place, which can wipe a badge without
@@ -65,8 +57,7 @@ export function scan() {
         const lostBadge = card.dataset.steamownedBadged === '1' && !card.querySelector('.steamowned-badge');
         if (done && !lostBadge) return;
 
-        const titleEl = pick(card, adapter.titles);
-        const title = titleEl && titleEl.textContent.trim();
+        const title = cardTitle(card, adapter);
         if (!title) return;
 
         card.dataset.steamowned = '1';
@@ -74,8 +65,11 @@ export function scan() {
         // Not a product (genre/publisher/promo tile) -- never badge it.
         if (!isProductCard(card)) return;
 
-        card.dataset.steamownedProduct = '1';
-        if (!done) fresh++;
+        // A preview repeats a card that is already counted.
+        if (adapter.variant !== 'preview') {
+          card.dataset.steamownedProduct = '1';
+          if (!done) fresh++;
+        }
 
         const match = matchProduct(state.index, title, extractAppId(card));
         if (match) {
@@ -94,9 +88,9 @@ export function scan() {
 
 /** Single-product store pages get one badge next to the title. */
 function scanProductPage() {
-  if (!PRODUCT_PATH.test(location.pathname)) return;
+  if (!store.productPath.test(location.pathname)) return;
 
-  const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
+  const heading = document.querySelector(store.heading);
   if (!heading || heading.dataset.steamowned) return;
 
   const title = heading.textContent.trim();

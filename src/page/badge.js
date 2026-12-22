@@ -65,9 +65,9 @@ export function badgeCard(card, adapter, match) {
   const host = badgeHost(card, adapter);
   const cs = getComputedStyle(host);
   if (cs.position === 'static') host.style.position = 'relative';
-  host.appendChild(makeBadge(match, null));
+  host.appendChild(makeBadge(match, adapter.variant));
   card.classList.add('steamowned-match');
 
-  const treatment = displayClassFor(match);
+  const treatment = displayClassFor(match, adapter.neverHide);
   if (treatment) card.classList.add(treatment);
 }

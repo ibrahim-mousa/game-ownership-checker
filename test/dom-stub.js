@@ -67,10 +67,11 @@ function find(node, predicate) {
   return null;
 }
 
-/** One selector step: tag, *, .class, [attr], [attr="v"], [attr*="v"]. */
+/** One selector step: tag, *, .class, [attr], [attr="v"], [attr*="v"], :not(...). */
 function matchesStep(node, step) {
-  return step.match(/^[\w-]+|\*|\.[\w-]+|\[[^\]]+\]/g).every(part => {
+  return step.match(/^[\w-]+|\*|:not\([^)]+\)|\.[\w-]+|\[[^\]]+\]/g).every(part => {
     if (part === '*') return true;
+    if (part[0] === ':') return !matchesStep(node, part.slice(5, -1));
     if (part[0] === '.') return node.className.split(/\s+/).includes(part.slice(1));
     if (part[0] !== '[') return node.tagName === part;
     const [, name, op, want] = part.match(/^\[([\w-]+)(?:(\*?=)"(.*)")?\]$/);
@@ -102,8 +103,8 @@ function query(root, selector) {
   return found;
 }
 
-/** Installs the globals the userscript expects. `xhr` fakes GM_xmlhttpRequest. */
-function installGlobals({ xhr } = {}) {
+/** Installs the globals the userscript expects. `xhr` fakes GM_xmlhttpRequest, `hostname` picks the store. */
+function installGlobals({ xhr, hostname = 'www.humblebundle.com' } = {}) {
   const document = mkNode('#document');
   Object.assign(document, {
     createElement: mkNode,
@@ -119,7 +120,7 @@ function installGlobals({ xhr } = {}) {
   global.document = document;
   global.getComputedStyle = () => ({ position: 'static' });
   global.MutationObserver = class { observe() {} };
-  global.location = { pathname: '/store' };
+  global.location = { hostname, pathname: '/store' };
   global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   global.GM_addStyle = () => {};
   global.navigator ??= { userAgent: 'test-agent' }; // newer Node has its own, and it is read-only

@@ -1,7 +1,7 @@
 # Owned on Steam
 
 A userscript that tells you which games you already own on Steam while you
-browse a game store — before you buy one twice.
+browse Humble Bundle or GOG — before you buy one twice.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
@@ -20,8 +20,9 @@ browse a game store — before you buy one twice.
 2. [**Install the script**](https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js)
    — your manager will offer to install it and keep it updated.
 3. Make sure you are **signed in to Steam** in the same browser.
-4. Open [humblebundle.com/store](https://www.humblebundle.com/store) and click
-   **Connect Steam** in the bottom-right corner.
+4. Open [humblebundle.com/store](https://www.humblebundle.com/store) or
+   [gog.com](https://www.gog.com/en/games) and click **Connect Steam** in the
+   bottom-right corner. Connecting once covers both stores.
 
 <img src="screenshot-2.png" alt="The Steam library panel, showing games found and last sync time" width="360">
 
@@ -41,7 +42,8 @@ The panel offers one setting with three states:
 Inferred matches (*Base game owned*) are dimmed instead, because hiding one
 would silently remove a game you may not actually own, leaving nothing on the
 page to notice the mistake. A wrong badge is visible and correctable; a wrongly
-hidden card is neither.
+hidden card is neither. The rotating banners on GOG's home page are dimmed too:
+the carousel would keep turning to an empty space.
 
 Your library is cached locally and refreshed automatically once a day.
 
@@ -73,7 +75,7 @@ and only ever compared against titles on the page.
 
 ## How matching works
 
-Humble and Steam rarely spell a title the same way, so matches are tried in
+Stores and Steam rarely spell a title the same way, so matches are tried in
 descending order of confidence:
 
 | # | Tier | Badge | Example |
@@ -99,12 +101,12 @@ to `Portal`.
 <details>
 <summary>Why edition matches are directional</summary>
 
-- **Your Steam name has the edition suffix, Humble's doesn't** — you own a
+- **Your Steam name has the edition suffix, the store's doesn't** — you own a
   superset, and an edition always contains the base game. Badged as owned.
   This is the common case, because Steam renames base apps outright: appid
   `292030` is titled `The Witcher 3: Wild Hunt - Complete Edition` for everyone
   who bought it in 2015.
-- **Humble's listing has the edition suffix, your Steam name doesn't** — you own
+- **The store's listing has the edition suffix, your Steam name doesn't** — you own
   less than what is on sale. Badged as *Base game owned*, with a dashed border.
 
 Steam is inconsistent here and you cannot tell from the name alone:
@@ -171,7 +173,9 @@ src/
     titles.js             turns two stores' spellings into one comparable key
     match.js              the tiers: appid, exact, alias, edition
   stores/
+    index.js              the list of stores, and what they share
     humble.js             Humble's selectors: start here for a broken page
+    gog.js                GOG's selectors: the same
   page/
     scan.js               walks the page, again whenever it changes
     badge.js              builds and places the badge
@@ -186,7 +190,7 @@ other file needs to know about the panel. The build fails if imports form a loop
 ### Adding an alias
 
 Aliases handle renamed, bundled and oddly-worded titles. They live in
-[`src/matching/aliases.js`](src/matching/aliases.js). On a Humble page, open
+[`src/matching/aliases.js`](src/matching/aliases.js). On the store's page, open
 the browser console and run `steamowned.unmatched()`, then copy the `normalized`
 column as your key.
 
@@ -209,10 +213,19 @@ Please include a comment saying why the entry is needed, and add a case to
 
 ### Fixing a broken page
 
-Humble changes its markup regularly. Every DOM hook lives in the `ADAPTERS` list
-in [`src/stores/humble.js`](src/stores/humble.js) as an ordered list of candidate
-selectors, so fixing a page usually means adding one selector. Run
-`steamowned.diagnose()` to see which selectors match on the page you are looking at.
+Stores change their markup regularly. Every DOM hook lives in the store's own file,
+[`src/stores/humble.js`](src/stores/humble.js) or [`src/stores/gog.js`](src/stores/gog.js),
+as an ordered list of candidate selectors, so fixing a page usually means adding one
+selector. Run `steamowned.diagnose()` to see which selectors match on the page you are
+looking at.
+
+### Adding a store
+
+1. Write `src/stores/<store>.js`: its address, what a link to a game looks like, the
+   title on a game's page, and where the cards are. `gog.js` is a good example.
+2. Add it to the list in [`src/stores/index.js`](src/stores/index.js).
+3. Add its `@match` line to [`src/header.txt`](src/header.txt).
+4. Copy a few of its real cards into [`test/panel.test.js`](test/panel.test.js).
 
 ### Releasing
 
@@ -290,11 +303,11 @@ the console — the panel button always is.
 
 - [x] **Phase 1 — Humble Bundle.** Zero-config connect, tiered matching,
       badges, display modes.
-- [ ] **Phase 2 — More stores: GOG and Fanatical.** Refactor the adapters into
-      a per-store registry so a new store is one entry rather than a fork. One
-      script covers every store: userscript storage is per-script, so separate
-      scripts would mean syncing and storing your library once per store.
-- [ ] **Phase 3 — Green Man Gaming**, plus whatever the registry makes cheap.
+- [x] **Phase 2 — GOG.** Each store is now one entry, so a new one is a small
+      file rather than a fork. One script covers every store: userscript storage
+      is per-script, so separate scripts would mean syncing and storing your
+      library once per store.
+- [ ] **Phase 3 — Fanatical and Green Man Gaming.**
 - [ ] **Later** — resolving store titles to appids via Steam's keyless
       `storesearch` endpoint, which would make every match certain and retire
       most of `ALIASES`. Smarter caching. An optional API key for checking an

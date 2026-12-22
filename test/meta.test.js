@@ -91,6 +91,18 @@ const metaAll = key =>
   check('found the URL constants to check', hosts.size > 0);
 }
 
+// --- Stores ------------------------------------------------------------------
+//
+// A store without its @match line never gets a single badge, with no error
+// anywhere: the userscript manager just does not start the script there.
+{
+  const hosts = Array.from(src.matchAll(/^\s+host: '([^']+)'/gm)).map(m => m[1]);
+  const matched = metaAll('match').map(m => m.split('/')[2]);
+  check('found the stores to check', hosts.length > 0);
+  check('every store has a @match, and every @match a store',
+    hosts.sort().join() === matched.sort().join(), `stores: ${hosts}, @match: ${matched}`);
+}
+
 // --- Grants ------------------------------------------------------------------
 {
   const grants = metaAll('grant');

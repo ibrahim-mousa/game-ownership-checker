@@ -248,7 +248,8 @@ for (const [title, want, why] of CASES) {
 // lives in ALIASES, checked by a human. Every seeded entry must actually fire.
 {
   const owned = M.buildIndex({
-    ownedAppIds: [945360, 386940, 1250410, 319630, 292030],
+    ownedAppIds: [945360, 386940, 1250410, 319630, 292030, 38400, 38410, 38420, 20900,
+                  15100, 409710, 409720, 379720, 65540, 566050],
     games: [],
   });
 
@@ -258,6 +259,16 @@ for (const [title, want, why] of CASES) {
     ['Microsoft Flight Simulator (2020) - Premium Deluxe Edition','Steam adds "40th Anniversary"'],
     ['Life Is Strange™ - Complete Season',                  'Steam lists five episodes'],
     ['The Witcher 3',                                            'Humble drops the subtitle'],
+    ['Fallout',                                                  'GOG drops the subtitle'],
+    ['Fallout 2',                                                'GOG drops the subtitle'],
+    ['Fallout Tactics',                                          'GOG drops the subtitle'],
+    ['The Witcher: Enhanced Edition',                            'Steam adds "Director\'s Cut"'],
+    ["Assassin's Creed®: Director's Cut",                        'Steam adds "Edition"'],
+    ['BioShock™ Remastered',                                     'Steam calls it "Legacy Edition"'],
+    ['BioShock™ 2 Remastered',                                   'Steam calls it "Legacy Edition"'],
+    ['DOOM (2016)',                                              'Steam leaves out the year'],
+    ['Gothic',                                                   'Steam calls it "Gothic 1 Classic"'],
+    ['Zeus + Poseidon (Acropolis)',                              'GOG adds the name of the expansion pack'],
   ]) {
     const match = M.matchProduct(owned, title, null);
     check(`alias  ${title}`, Boolean(match) && match.tier === 'alias', why);
@@ -292,7 +303,7 @@ for (const [title, want, why] of CASES) {
   check('-      alias does not fire on an unowned appid',
     !M.matchProduct(empty, 'Among Us: 4-Pack', null));
 
-  // Keys are normalized Humble titles; a raw title would silently never match.
+  // Keys are normalized store titles; a raw title would silently never match.
   const badKeys = Object.keys(M.ALIASES).filter(k => M.normalize(k) !== k);
   check('every ALIASES key is already normalized', badKeys.length === 0, badKeys.join(', '));
 }

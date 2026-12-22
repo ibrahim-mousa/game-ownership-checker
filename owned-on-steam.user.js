@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.7
+// @version      3.7.0
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -10,6 +10,7 @@
 // @downloadURL  https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js
 // @updateURL    https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js
 // @match        https://www.humblebundle.com/*
+// @match        https://www.gog.com/*
 // @connect      steamcommunity.com
 // @connect      store.steampowered.com
 // @connect      api.steampowered.com
@@ -47,7 +48,7 @@
 (function () {
   'use strict';
 
-  const VERSION       = '3.6.7'; // filled in by the build, from header.txt
+  const VERSION       = '3.7.0'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -197,10 +198,10 @@
   // suffixes. Anything else a human decides here, so every non-obvious match in
   // this script is one a reviewer can check.
   //
-  //   key    the Humble title, run through normalize()
+  //   key    the store's title, run through normalize()
   //   value  a Steam appid (number, most precise), or a normalized Steam title
   //
-  // To add one: open the Humble page, run steamowned.unmatched() in the console and
+  // To add one: open the store's page, run steamowned.unmatched() in the console and
   // copy the `normalized` column as the key. Find the appid in the Steam store
   // URL (store.steampowered.com/app/<APPID>/). Add a comment saying why.
   // Please add a case to test/matcher.test.js too.
@@ -225,6 +226,20 @@
     // name can lag the store name, and no normalisation bridges a missing word.
     'dying light 2 stay human': 534380,
     'dying light 2 stay human reloaded edition': 534380,
+
+    // GOG drops the subtitle Steam keeps.
+    'fallout': 38400,                          // "Fallout: A Post Nuclear Role Playing Game"
+    'fallout 2': 38410,                        // "Fallout 2: A Post Nuclear Role Playing Game"
+    'fallout tactics': 38420,                  // "Fallout Tactics: Brotherhood of Steel"
+    'the witcher enhanced edition': 20900,     // "The Witcher: Enhanced Edition Director's Cut"
+
+    // The same games under another name on GOG.
+    'assassins creed directors cut': 15100,    // "Assassin's Creed: Director's Cut Edition"
+    'bioshock remastered': 409710,             // "BioShock: Legacy Edition"
+    'bioshock 2 remastered': 409720,           // "BioShock 2: Legacy Edition"
+    'doom 2016': 379720,                       // "DOOM"
+    'gothic': 65540,                           // "Gothic 1 Classic"
+    'zeus poseidon acropolis': 566050,         // "Zeus + Poseidon"
   };
 
   // Multi-character romans only. Single letters (I, V, X) are left alone so
@@ -461,6 +476,55 @@
 
   function onStateChange(listener) { listeners.push(listener); }
 
+  // GOG has two generations of pages. The home page, catalogue and sales are the
+  // newer one and carry selenium-id attributes; a game's own page is the older one
+  // and only has class names.
+
+  // "<name> - cover art image", in each of GOG's languages.
+  const COVER_ART = / - cover art image$| Cover-Art-Bild$|^Image de couverture de | - obraz okładki$| изображение обложки$| 封面艺术图像$/;
+
+  // The name can come after a "DLC" or "MOD" label.
+  const TITLES = ['[selenium-id="productTitleLabel"] + *', '[selenium-id="productTitle"]', '.product-tile__title'];
+
+  const gog = {
+    host: 'www.gog.com',
+
+    // /game/<slug>, usually with the language in front: /en/game/<slug>
+    productPath: /^(?:https?:\/\/[^/]+)?\/(?:[a-z]{2}\/)?game\/[^/]+\/?$/i,
+
+    heading: '.productcard-basics__title',
+
+    adapters: [
+      {
+        name: 'tile',                 // home page, catalogue, search, sales, and the lists on a game's page
+        cards:  ['.product-tile'],
+        titles: TITLES,
+        anchor: ['.product-tile__image-wrapper', '.product-tile__cover'],
+      },
+      {
+        name: 'preview',              // opens over a tile while you point at it, and covers its badge
+        cards:  ['product-tile-extended'],
+        titles: TITLES,
+        anchor: ['.product-tile-extended__slider-wrapper'],
+        variant: 'preview',
+      },
+      {
+        name: 'banner',               // the rotating banners on the home page
+        cards:  ['.big-spot-v2'],
+        titles: ['.big-spot-v2__title'],
+        anchor: [],
+        neverHide: true,              // the carousel would keep turning to the empty slide
+      },
+      {
+        name: 'ranking',              // "Top wishlisted" on the home page: the name is only in the picture's alt text
+        cards:  ['.ranking-product-tile'],
+        titles: ['img[alt]'],
+        anchor: ['.ranking-product-tile__image-wrapper'],
+        readTitle: img => img.getAttribute('alt').replace(COVER_ART, ''),
+      },
+    ],
+  };
+
   // Humble rewrites its markup regularly, so every hook is a list of candidates
   // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
   // on the current page.
@@ -468,50 +532,72 @@
   // The [data-testid] hooks are the December 2026 redesign. Prefer them: the
   // class names there are generic utilities that say nothing about the content.
 
-  const ADAPTERS = [
-    {
-      name: 'store-grid',           // store front, search results, wishlist, carousels
-      cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
-      // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
-      // element right after the rank has to be tried before the whole link.
-      titles: ['[data-testid="product-count"] + *',
-               '[data-testid="product-card-footer"] [data-testid="product-link"]',
-               'span.entity-title', '.entity-title'],
-      anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
-    },
-    {
-      name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
-      cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
-      titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
-      anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
-    },
-    {
-      name: 'product-row',          // list-style rows used on some bundle layouts
-      cards:  ['.deliverance-item', '.selector-content'],
-      titles: ['.item-title', 'h3'],
-      anchor: [],
-    },
-  ];
+  const humble = {
+    host: 'www.humblebundle.com',
 
-  /**
-   * Genre, publisher, sale and bundle tiles reuse the same card markup as games:
-   * "Puzzle", "Ubisoft", "Deals Under $5" and whole bundles all arrive as titled
-   * cards. Badging those would be a false positive against any Steam game with a
-   * matching name, so they have to be excluded before matching.
-   *
-   * The discriminator is the link: only games point at /store/<slug>. Tiles can
-   * point anywhere (/games/<bundle>, /store/promo/<publisher>, even
-   * /humble-holiday-sale-2026), so this lists what a game looks like, not what a
-   * tile does. Cards with no link at all are allowed through -- bundle items
-   * have none, and the matcher is the safety net.
-   */
-  const PRODUCT_PATH = /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i;
+    // Tiles can point anywhere (/games/<bundle>, /store/promo/<publisher>, even
+    // /humble-holiday-sale-2026), so this says what a game looks like, not what a
+    // tile does.
+    productPath: /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i,
 
-  function cardHref(card) {
-    const link = card.querySelector && card.querySelector('a[href]');
-    return link ? (link.getAttribute('href') || '') : '';
+    // The title on a game's own page.
+    heading: '.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2',
+
+    adapters: [
+      {
+        name: 'store-grid',           // store front, search results, wishlist, carousels
+        cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
+        // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
+        // element right after the rank has to be tried before the whole link.
+        titles: ['[data-testid="product-count"] + *',
+                 '[data-testid="product-card-footer"] [data-testid="product-link"]',
+                 'span.entity-title', '.entity-title'],
+        anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
+      },
+      {
+        name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
+        cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
+        titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
+        anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
+      },
+      {
+        name: 'product-row',          // list-style rows used on some bundle layouts
+        cards:  ['.deliverance-item', '.selector-content'],
+        titles: ['.item-title', 'h3'],
+        anchor: [],
+      },
+    ],
+  };
+
+  // One entry per store. A new one also needs its @match line in header.txt.
+  const STORES = [humble, gog];
+
+  /** The store you are browsing. */
+  const store = STORES.find(s => s.host === location.hostname);
+
+  /** The name on a card, or '' if it has none. */
+  function cardTitle(card, adapter) {
+    for (const sel of adapter.titles) {
+      const el = card.querySelector(sel);
+      if (el) return (adapter.readTitle ? adapter.readTitle(el) : el.textContent).trim();
+    }
+    return '';
   }
 
+  /** Where a card links to. On some pages the card is the link itself. */
+  function cardHref(card) {
+    return card.getAttribute('href') || card.querySelector('a[href]')?.getAttribute('href') || '';
+  }
+
+  /**
+   * Stores reuse the same cards for things that are not games: genres,
+   * publishers, sales. Badging those would be a false positive against any Steam
+   * game with a matching name, so they have to be excluded before matching.
+   *
+   * The discriminator is the link: a game links to its own page, and each store's
+   * productPath says what that looks like. Cards with no link at all are allowed
+   * through -- Humble's bundle items have none, and the matcher is the safety net.
+   */
   function isProductCard(card) {
     const href = cardHref(card);
     if (!href) return true;
@@ -520,7 +606,7 @@
     // product links, so rejecting anything containing "?" skipped every card
     // in them -- while still letting through what it was meant to catch,
     // since /store/search is a bad path regardless of its query.
-    return PRODUCT_PATH.test(href.split('#')[0].split('?')[0]);
+    return store.productPath.test(href.split('#')[0].split('?')[0]);
   }
 
   // One setting, three states -- not two toggles. "Hide" always beats "dim", so
@@ -555,11 +641,12 @@
    * some version of this" -- hiding it would silently remove a game you might
    * not actually own, with no way to notice the match was wrong. Those are
    * dimmed instead: still on the page, still explaining themselves on hover.
+   * So are cards that would leave a hole behind (neverHide).
    */
-  function displayClassFor(match) {
+  function displayClassFor(match, neverHide) {
     const mode = state.settings.ownedDisplay;
     if (mode === 'dimmed') return 'steamowned-dim';
-    if (mode === 'hidden') return match.certain ? 'steamowned-hide' : 'steamowned-dim';
+    if (mode === 'hidden') return match.certain && !neverHide ? 'steamowned-hide' : 'steamowned-dim';
     return null;
   }
 
@@ -628,19 +715,11 @@
     const host = badgeHost(card, adapter);
     const cs = getComputedStyle(host);
     if (cs.position === 'static') host.style.position = 'relative';
-    host.appendChild(makeBadge(match, null));
+    host.appendChild(makeBadge(match, adapter.variant));
     card.classList.add('steamowned-match');
 
-    const treatment = displayClassFor(match);
+    const treatment = displayClassFor(match, adapter.neverHide);
     if (treatment) card.classList.add(treatment);
-  }
-
-  function pick(root, selectors) {
-    for (const sel of selectors) {
-      const el = root.querySelector(sel);
-      if (el) return el;
-    }
-    return null;
   }
 
   function extractAppId(el) {
@@ -675,7 +754,7 @@
   function refreshStats() {
     const stats = {
       seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
-      owned: document.querySelectorAll('.steamowned-badge').length,
+      owned: document.querySelectorAll('.steamowned-badge:not(.steamowned-badge--preview)').length,
       hidden: document.querySelectorAll('.steamowned-hide').length,
     };
     // Redrawing the panel changes the page, and that starts another scan. Without
@@ -687,7 +766,7 @@
     if (!state.index) return;
     let fresh = 0;
 
-    for (const adapter of ADAPTERS) {
+    for (const adapter of store.adapters) {
       for (const cardSel of adapter.cards) {
         document.querySelectorAll(cardSel).forEach(card => {
           // Humble re-renders cards in place, which can wipe a badge without
@@ -696,8 +775,7 @@
           const lostBadge = card.dataset.steamownedBadged === '1' && !card.querySelector('.steamowned-badge');
           if (done && !lostBadge) return;
 
-          const titleEl = pick(card, adapter.titles);
-          const title = titleEl && titleEl.textContent.trim();
+          const title = cardTitle(card, adapter);
           if (!title) return;
 
           card.dataset.steamowned = '1';
@@ -705,8 +783,11 @@
           // Not a product (genre/publisher/promo tile) -- never badge it.
           if (!isProductCard(card)) return;
 
-          card.dataset.steamownedProduct = '1';
-          if (!done) fresh++;
+          // A preview repeats a card that is already counted.
+          if (adapter.variant !== 'preview') {
+            card.dataset.steamownedProduct = '1';
+            if (!done) fresh++;
+          }
 
           const match = matchProduct(state.index, title, extractAppId(card));
           if (match) {
@@ -725,9 +806,9 @@
 
   /** Single-product store pages get one badge next to the title. */
   function scanProductPage() {
-    if (!PRODUCT_PATH.test(location.pathname)) return;
+    if (!store.productPath.test(location.pathname)) return;
 
-    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
+    const heading = document.querySelector(store.heading);
     if (!heading || heading.dataset.steamowned) return;
 
     const title = heading.textContent.trim();
@@ -1519,18 +1600,17 @@
 
     diagnose() {
       const rows = [];
-      for (const adapter of ADAPTERS) {
+      for (const adapter of store.adapters) {
         for (const sel of adapter.cards) {
           const nodes = document.querySelectorAll(sel);
           if (!nodes.length) { rows.push({ adapter: adapter.name, selector: sel, cards: 0, titled: 0, sample: '' }); continue; }
           let titled = 0, products = 0, sample = '';
           nodes.forEach(n => {
-            const t = pick(n, adapter.titles);
-            if (t && t.textContent.trim()) {
-              titled++;
-              if (isProductCard(n)) products++;
-              if (!sample) sample = t.textContent.trim();
-            }
+            const title = cardTitle(n, adapter);
+            if (!title) return;
+            titled++;
+            if (isProductCard(n)) products++;
+            if (!sample) sample = title;
           });
           rows.push({ adapter: adapter.name, selector: sel, cards: nodes.length, titled, products, sample });
         }
@@ -1545,11 +1625,10 @@
       const rows = [];
       const seen = new Set();
 
-      for (const adapter of ADAPTERS) {
+      for (const adapter of store.adapters) {
         for (const sel of adapter.cards) {
           document.querySelectorAll(sel).forEach(card => {
-            const titleEl = pick(card, adapter.titles);
-            const title = titleEl && titleEl.textContent.trim();
+            const title = cardTitle(card, adapter);
             if (!title || seen.has(title)) return;
             if (!isProductCard(card)) return; // tiles are excluded by design
             if (matchProduct(state.index, title, extractAppId(card))) return;
@@ -1928,6 +2007,16 @@
 .steamowned-badge--inline{position:static;margin:10px 0 0;display:inline-flex}
 /* Ranked rows have a 142px thumbnail: the label only fits without the icon. */
 [data-testid="product-row-image"] .steamowned-badge__icon{display:none}
+/* GOG's own labels ("GOOD OLD GAME") reach into the top of the picture. */
+.product-tile .steamowned-badge{top:auto; bottom:8px}
+/* Its list rows have an 80px picture: the label only fits on two lines. */
+.product-tile--list .steamowned-badge{
+  right:0; bottom:0; left:0; padding:3px 0;
+  justify-content:center; text-align:center; white-space:normal;
+}
+.product-tile--list .steamowned-badge__icon{display:none}
+/* On a game's page the genres come right after the title. */
+.productcard-basics .steamowned-badge{margin:0 0 10px}
 
 /* Card treatments. The badge dims along with the card: opacity and filter on an
    ancestor apply to its whole subtree, and a child cannot be made more opaque
@@ -1946,7 +2035,7 @@
 :has(> :only-child > .steamowned-hide:only-child){display:none !important}
 
 .steamowned-root{position:fixed;right:18px;bottom:18px;z-index:2147483000;
-  font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif}
+  font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif;line-height:1.5}
 
 .steamowned-launcher{
   display:flex;align-items:center;gap:7px;margin-left:auto;

@@ -18,6 +18,7 @@ const Module = require('module');
 const SCRIPT = path.join(__dirname, '..', 'owned-on-steam.user.js');
 
 function loadUserscript(names) {
+  global.location ??= { hostname: 'www.humblebundle.com' }; // tells the script which store it is on
   const src = fs.readFileSync(SCRIPT, 'utf8');
   const start = src.indexOf('(function () {');
   const boot = src.indexOf('  async function init() {');

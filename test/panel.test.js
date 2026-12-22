@@ -31,6 +31,29 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   renderContext: { queryData: JSON.stringify({ queries: [{ queryKey: ['OwnedGames'], state: { data: games } }] }) },
 }) + '</script>';
 
+/** Builds an element: attributes, then children or a text. */
+const el = (tag, attrs, ...children) => {
+  const node = mkNode(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') node.className = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) {
+    if (typeof c === 'string') node.textContent = c;
+    else node.appendChild(c);
+  }
+  node.querySelector = sel => query(node, sel)[0] || null;
+  return node;
+};
+
+/** Puts elements on the page, and makes the page searchable. */
+const fillPage = nodes => {
+  const { document } = global;
+  document.querySelector = sel => query(document.body, sel)[0] || null;
+  document.querySelectorAll = sel => query(document.body, sel);
+  for (const node of nodes) document.body.appendChild(node);
+};
+
 // --- Clicking a panel button must not close the panel ------------------------
 //
 // renderPanel() rebuilds the panel with `textContent = ''`, which detaches the
@@ -176,19 +199,6 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   installGlobals();
   const M = loadUserscript(EXPORTS);
 
-  const el = (tag, attrs, ...children) => {
-    const node = mkNode(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'class') node.className = v;
-      else node.setAttribute(k, v);
-    }
-    for (const c of children) {
-      if (typeof c === 'string') node.textContent = c;
-      else node.appendChild(c);
-    }
-    node.querySelector = sel => query(node, sel)[0] || null;
-    return node;
-  };
   const byId = (id, attrs) => ({ 'data-testid': id, ...attrs });
 
   const storeCard = (href, title, rank) => el('div', byId('product-card'),
@@ -215,9 +225,7 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   M.state.index = M.buildIndex({ games: library.map((name, i) => [i + 1, name]) });
 
   const { document } = global;
-  document.querySelector = sel => query(document.body, sel)[0] || null;
-  document.querySelectorAll = sel => query(document.body, sel);
-  for (const [, , card] of CARDS) document.body.appendChild(card);
+  fillPage(CARDS.map(([, , card]) => card));
 
   M.scan();
   for (const [want, name, card] of CARDS) {
@@ -236,6 +244,92 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   global.location.pathname = '/store/satisfactory';
   M.scan();
   check('badges the title of a product page', Boolean(after) && after.className.includes('steamowned-badge'));
+}
+
+// --- GOG's real markup --------------------------------------------------------
+//
+// Copied from the live site in December 2026: the newer pages (home, catalogue),
+// the older ones (a game's own page), and the preview that opens over a tile.
+{
+  installGlobals({ hostname: 'www.gog.com' });
+  const M = loadUserscript(EXPORTS);
+
+  for (const [href, want, why] of [
+    ['https://www.gog.com/en/game/terraria', true,  'game page'],
+    ['/en/game/terraria',                    true,  'game page, relative'],
+    ['https://www.gog.com/game/terraria',    true,  'game page without a language'],
+    ['/en/game/terraria?utm_source=x',       true,  'game page with tracking params'],
+    ['/en/games',                            false, 'the catalogue'],
+    ['/en/games?tags=indie',                 false, 'genre tile'],
+    ['/en/winter-sale',                      false, 'sale'],
+    ['/en/news/release_terraria',            false, 'news about a game'],
+  ]) {
+    check(`GOG tile ${want ? 'kept  ' : 'reject'} ${href}`, M.isProductCard(el('a', { href })) === want, why);
+  }
+
+  const title = (text, label) => el('product-title', { 'selenium-id': 'productTitle' },
+    ...(label ? [el('span', { 'selenium-id': 'productTitleLabel' }, label)] : []), el('span', {}, text));
+  const tile = (slug, ...name) => el('a', { class: 'product-tile product-tile--grid', href: `https://www.gog.com/en/game/${slug}` },
+    el('div', { class: 'product-tile__image-wrapper' }),
+    el('div', { class: 'product-tile__title' }, title(...name)));
+  const olderTile = (slug, name) => el('div', { class: 'product-tile' },
+    el('a', { class: 'product-tile__content', href: `/en/game/${slug}` },
+      el('div', { class: 'product-tile__title' }, name), el('div', { class: 'product-tile__cover' })));
+  const banner = (href, name) => el('article', { class: 'big-spot-v2' },
+    el('h2', { class: 'big-spot-v2__title' }, el('a', { href }, name)));
+  const ranking = alt => el('div', { class: 'ranking-product-tile' },
+    el('a', { href: 'https://www.gog.com/en/game/x' }),
+    el('div', { class: 'ranking-product-tile__image-wrapper' }, el('img', { alt })));
+  const preview = (slug, ...name) => el('product-tile-extended', {},
+    el('a', { href: `https://www.gog.com/en/game/${slug}` },
+      el('div', { class: 'product-tile-extended__slider-wrapper' }), title(...name)));
+
+  const heroBanner = banner('https://www.gog.com/game/hollow_knight_silksong', 'Hollow Knight: Silksong');
+  const CARDS = [
+    [true,  'badges a tile',                      tile('terraria', 'Terraria')],
+    [true,  'badges a mod, minus its label',      tile('painkiller_rtx', 'Painkiller RTX', 'MOD')],
+    [true,  'badges a suggestion on a game page', olderTile('balrum', 'Balrum')],
+    [true,  'badges a banner',                    heroBanner],
+    [false, 'ignores a banner for a sale',        banner('https://www.gog.com/en/winter-sale', 'Winter Sale')],
+    [false, 'ignores a game you do not own',      tile('noita', 'Noita')],
+    // The six languages GOG has.
+    ...['Octopath Traveler - cover art image', 'Octopath Traveler Cover-Art-Bild', 'Image de couverture de Octopath Traveler',
+        'Octopath Traveler - obraz okładki', 'Octopath Traveler изображение обложки', 'Octopath Traveler 封面艺术图像']
+      .map(alt => [true, `badges by picture text: ${alt}`, ranking(alt)]),
+    [false, 'survives a picture without a text',  ranking('')],
+  ];
+  const library = ['Terraria', 'Painkiller RTX', 'Balrum', 'Hollow Knight: Silksong', 'OCTOPATH TRAVELER', 'Winter Sale', 'Disco Elysium'];
+  M.state.index = M.buildIndex({ games: library.map((name, i) => [i + 1, name]) });
+  M.state.settings.ownedDisplay = 'hidden';
+  const treatment = [];
+  heroBanner.classList.add = name => treatment.push(name);
+  fillPage(CARDS.map(([, , card]) => card));
+
+  M.scan();
+  for (const [want, name, card] of CARDS) {
+    check(`GOG ${name}`, Boolean(card.querySelector('.steamowned-badge')) === want);
+  }
+  const count = () => `${M.state.stats.owned}/${M.state.stats.seen}`;
+  check('GOG only games are counted', count() === '10/11', count());
+  check('GOG badges sit on the picture',
+    query(global.document.body, '.product-tile__image-wrapper .steamowned-badge, .product-tile__cover .steamowned-badge').length === 3);
+  check('GOG banners are dimmed instead of hidden, the carousel would show an empty slide',
+    treatment.includes('steamowned-dim') && !treatment.includes('steamowned-hide'), treatment.join());
+
+  // The preview covers the tile's badge, and with it the reason for the match.
+  const opened = preview('terraria', 'Terraria');
+  global.document.body.appendChild(opened);
+  M.scan();
+  check('GOG badges the preview over a tile', Boolean(opened.querySelector('.steamowned-badge')));
+  check('and does not count that game twice', count() === '10/11', count());
+
+  const heading = el('h1', { class: 'productcard-basics__title' }, 'Disco Elysium');
+  let after = null;
+  heading.insertAdjacentElement = (_where, node) => { after = node; };
+  global.document.body.appendChild(heading);
+  global.location.pathname = '/en/game/disco_elysium';
+  M.scan();
+  check('GOG badges the title of a game page', Boolean(after) && after.className.includes('steamowned-badge'));
 }
 
 // --- Nothing may touch the page before React has taken it over ----------------
@@ -309,7 +403,7 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   let badges = 2;
   let products = 6;
   global.document.querySelectorAll = sel => {
-    if (sel === '.steamowned-badge') return new Array(badges).fill(null);
+    if (sel.startsWith('.steamowned-badge')) return new Array(badges).fill(null);
     if (sel === '[data-steamowned-product="1"]') return new Array(products).fill(null);
     return [];
   };
@@ -350,7 +444,7 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   const M = loadUserscript(EXPORTS);
   let badges = 3;
   global.document.querySelectorAll = sel =>
-    sel === '.steamowned-badge' ? Array.from({ length: badges }, () => mkNode('div')) : [];
+    sel.startsWith('.steamowned-badge') ? Array.from({ length: badges }, () => mkNode('div')) : [];
   const label = () => M.els.launcherLabel.textContent;
 
   M.mountUI();
@@ -423,6 +517,9 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
   check('hidden DIMS an uncertain match rather than hiding it',
     M.displayClassFor(inferred) === 'steamowned-dim',
     `got ${M.displayClassFor(inferred)} — an unowned game would vanish silently`);
+
+  check('hidden dims a card that would leave a hole behind',
+    M.displayClassFor(certain, true) === 'steamowned-dim');
 
   // An appid match is the most certain kind there is.
   check('hidden hides an appid match',
