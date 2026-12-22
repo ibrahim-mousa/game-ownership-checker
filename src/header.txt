@@ -1,0 +1,45 @@
+// ==UserScript==
+// @name         Owned on Steam
+// @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
+// @version      3.6.6
+// @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
+// @author       Ibrahim Mousa
+// @license      MIT
+// @homepageURL  https://github.com/ibrahim-mousa/game-ownership-checker
+// @supportURL   https://github.com/ibrahim-mousa/game-ownership-checker/issues
+// @downloadURL  https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js
+// @updateURL    https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js
+// @match        https://www.humblebundle.com/*
+// @connect      steamcommunity.com
+// @connect      store.steampowered.com
+// @connect      api.steampowered.com
+// @connect      raw.githubusercontent.com
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_addStyle
+// @grant        unsafeWindow
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
+/*
+ * Built from src/ in https://github.com/ibrahim-mousa/game-ownership-checker.
+ * Don't edit this file: change the files in src/, then run `npm run build`.
+ *
+ * How this works
+ * --------------
+ * Your Steam library is read through your existing Steam browser session:
+ *
+ *   https://steamcommunity.com/my/games?tab=all           -> appids + names
+ *   https://store.steampowered.com/dynamicstore/userdata/ -> owned appid set
+ *
+ * GM_xmlhttpRequest sends your steamcommunity.com / steampowered.com cookies,
+ * so this works on PRIVATE libraries and needs no API key and no profile URL.
+ * The only requirement is being signed in to Steam in the same browser.
+ *
+ * Nothing is sent anywhere. The library is stored locally by your userscript
+ * manager and only ever compared against titles on the page.
+ */

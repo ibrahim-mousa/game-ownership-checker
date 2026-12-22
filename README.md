@@ -125,12 +125,58 @@ Hover any badge to see which Steam title it matched and why.
 
 ## Contributing
 
-Contributions are welcome — especially aliases and selector fixes, which need no
-setup beyond a text editor.
+Contributions are welcome — especially aliases and selector fixes, which are a
+small edit to one file.
+
+The code lives in `src/` and is built into `owned-on-steam.user.js`, the one file
+people install. Don't edit that file by hand: the next build overwrites it.
+
+With [Node.js](https://nodejs.org) 18 or newer:
+
+```bash
+npm install    # once
+npm run dev    # rebuilds on every save
+npm test       # builds, then runs every test
+```
+
+To try a change, install the built file in your userscript manager. Violentmonkey
+can [reinstall it each time you save](https://violentmonkey.github.io/posts/how-to-edit-scripts-with-your-favorite-editor).
+
+### Where things are
+
+```text
+src/
+  header.txt              name, version, permissions
+  main.js                 start-up
+  config.js               addresses, storage keys, timings
+  state.js                shared state
+  settings.js             Normal / Dimmed / Hidden
+  actions.js              refresh, disconnect
+  browser.js              storage and web requests, through the userscript manager
+  update-check.js         tells you when a newer version is out
+  console.js              steamowned.diagnose() and friends
+  steam/
+    library.js            fetches and saves the library
+    games-page.js         reads every layout of Steam's games page
+    connection-test.js    the test, its verdict and the GitHub report
+  matching/
+    aliases.js            hand-checked title fixes: start here for a wrong match
+    titles.js             turns two stores' spellings into one comparable key
+    match.js              the tiers: appid, exact, alias, edition
+  stores/
+    humble.js             Humble's selectors: start here for a broken page
+  page/
+    scan.js               walks the page, again whenever it changes
+    badge.js              builds and places the badge
+  ui/
+    panel.js              the panel
+    styles.css            all styles
+```
 
 ### Adding an alias
 
-Aliases handle renamed, bundled and oddly-worded titles. On a Humble page, open
+Aliases handle renamed, bundled and oddly-worded titles. They live in
+[`src/matching/aliases.js`](src/matching/aliases.js). On a Humble page, open
 the browser console and run `steamowned.unmatched()`, then copy the `normalized`
 column as your key.
 
@@ -142,7 +188,7 @@ you are browsing* calls it. Take the appid from the Steam store URL
 (`store.steampowered.com/app/945360/`):
 
 ```js
-const ALIASES = {
+export const ALIASES = {
   'among us 4 pack': 945360,   // multi-copy pack; owning the game covers it
 };
 ```
@@ -154,27 +200,30 @@ Please include a comment saying why the entry is needed, and add a case to
 ### Fixing a broken page
 
 Humble changes its markup regularly. Every DOM hook lives in the `ADAPTERS` list
-near the top of the script as an ordered list of candidate selectors, so fixing
-a page usually means adding one selector. Run `steamowned.diagnose()` to see which
-selectors match on the page you are looking at.
+in [`src/stores/humble.js`](src/stores/humble.js) as an ordered list of candidate
+selectors, so fixing a page usually means adding one selector. Run
+`steamowned.diagnose()` to see which selectors match on the page you are looking at.
 
 ### Releasing
 
-Bump **`@version` in the metadata block and the `VERSION` constant together**,
-then push to `master`. That's the whole process — userscript managers poll
-`@updateURL` and install the new version.
+1. Bump `@version` in [`src/header.txt`](src/header.txt).
+2. Run `npm test`, which also rebuilds `owned-on-steam.user.js`.
+3. Commit everything, **including the rebuilt file**, and push to `master`.
+
+That's the whole process — userscript managers poll `@updateURL` and install the
+new version.
 
 Ship a change without bumping `@version` and nobody ever receives it, silently
-and with no error anywhere. `test/meta.test.js` fails if the two version numbers
-disagree, and if any host the script fetches is missing from `@connect`.
+and with no error anywhere. `test/meta.test.js` fails if any host the script
+fetches is missing from `@connect`.
 
 ### Running the tests
 
-No dependencies, no build step:
-
 ```bash
-node test/run.js
+npm test
 ```
+
+The suites load the built file, so they test exactly what people install.
 
 | Suite | Covers |
 | --- | --- |
@@ -185,9 +234,6 @@ node test/run.js
 
 The "must **not** match" cases are the important half. If you change
 normalisation or add an alias, add a case there.
-
-> The CSS lives inside a JS template literal, so a stray backtick breaks the
-> file. `node --check owned-on-steam.user.js` catches it instantly.
 
 ---
 

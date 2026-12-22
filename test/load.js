@@ -1,9 +1,12 @@
 /*
- * Loads the userscript for testing.
+ * Loads the built userscript for testing.
  *
- * It is a single IIFE with no exports, so we read the source, splice in a
+ * It is a single IIFE with no exports, so we read the file, splice in a
  * `return` exposing the internals a test needs, and cut execution off just
  * before the browser-only boot section.
+ *
+ * shortcut: names are looked up in the built file, so a tested name has to be
+ * unique across src/. Import from src/ directly once that gets in the way.
  */
 
 'use strict';

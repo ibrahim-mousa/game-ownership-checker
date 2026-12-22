@@ -1,4 +1,4 @@
-/* Runs every test file. Usage: node test/run.js */
+/* Runs every test file against the built script. Usage: npm test (it builds first) */
 'use strict';
 
 const { execFileSync } = require('child_process');

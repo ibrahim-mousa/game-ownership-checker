@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.5
+// @version      3.6.6
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -26,38 +26,14 @@
 // ==/UserScript==
 
 /*
- * Layout
- * ------
- * The file reads top to bottom in dependency order. To find your way around:
- *
- *   Config             URLs, storage keys, timings
- *   Alias map          hand-checked title fixes -- start here for a wrong match
- *   Manager shims      GM_* wrappers, and the one request() everything uses
- *   Steam client       fetching and parsing the library
- *   Settings           the Normal / Dimmed / Hidden display mode
- *   Update check       compares @version against the published script
- *   Title normalisation  turning two store spellings into one comparable key
- *   Matching           the tier ladder: appid, exact, alias, edition
- *   Page adapters      per-store DOM selectors -- start here for a broken page
- *   Badge rendering    building and placing the badge
- *   Scanning           walking the page, and re-walking it when it changes
- *   UI                 the panel
- *   Actions            connect, refresh, disconnect, connection test
- *   Console helpers    steamowned.diagnose() and friends
- *   Styles             all CSS, in one template literal
- *   Boot               wiring it together
- *
- * Two things that bite people editing this file:
- *   - The Styles section is a template literal. A stray backtick breaks the
- *     whole script. `node --check owned-on-steam.user.js` catches it.
- *   - Bump @version AND the VERSION constant together, or nobody receives the
- *     change. test/meta.test.js fails if they disagree.
+ * Built from src/ in https://github.com/ibrahim-mousa/game-ownership-checker.
+ * Don't edit this file: change the files in src/, then run `npm run build`.
  *
  * How this works
  * --------------
  * Your Steam library is read through your existing Steam browser session:
  *
- *   https://steamcommunity.com/my/games?tab=all&xml=1   -> appids + names
+ *   https://steamcommunity.com/my/games?tab=all           -> appids + names
  *   https://store.steampowered.com/dynamicstore/userdata/ -> owned appid set
  *
  * GM_xmlhttpRequest sends your steamcommunity.com / steampowered.com cookies,
@@ -71,11 +47,7 @@
 (function () {
   'use strict';
 
-  // ---------------------------------------------------------------------------
-  // Config
-  // ---------------------------------------------------------------------------
-
-  const VERSION       = '3.6.5';
+  const VERSION       = '3.6.6'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -99,48 +71,6 @@
 
   const log  = (...a) => console.log(LOG, ...a);
   const warn = (...a) => console.warn(LOG, ...a);
-
-  // ---------------------------------------------------------------------------
-  // Alias map — curated exceptions
-  // ---------------------------------------------------------------------------
-  //
-  // The matcher only does what it can justify: appid, exact title, and edition
-  // suffixes. Anything else a human decides here, so every non-obvious match in
-  // this script is one a reviewer can check.
-  //
-  //   key    the Humble title, run through normalize()
-  //   value  a Steam appid (number, most precise), or a normalized Steam title
-  //
-  // To add one: open the Humble page, run steamowned.unmatched() in the console and
-  // copy the `normalized` column as the key. Find the appid in the Steam store
-  // URL (store.steampowered.com/app/<APPID>/). Add a comment saying why.
-  // Please add a case to test/matcher.test.js too.
-
-  const ALIASES = {
-    // Multi-copy bundles: owning the game covers the pack.
-    'among us 4 pack': 945360,                 // store.steampowered.com/app/945360
-    'ultimate chicken horse 4 pack': 386940,   // .../app/386940
-
-    // Steam keeps the year in the name and adds "40th Anniversary Edition",
-    // which no amount of suffix-stripping reconciles with Humble's wording.
-    'microsoft flight simulator 2020 premium deluxe edition': 1250410,
-
-    // Steam still lists the 2015 season as five episodes; Humble sells it whole.
-    'life is strange complete season': 319630, // "Life is Strange - Episode 1"
-
-    // Humble drops the subtitle Steam keeps.
-    'the witcher 3': 292030,                   // "The Witcher 3: Wild Hunt - Complete Edition"
-
-    // The reverse: GetOwnedGames reports this app as "Dying Light 2: Reloaded
-    // Edition", dropping the "Stay Human" that both stores keep. The library
-    // name can lag the store name, and no normalisation bridges a missing word.
-    'dying light 2 stay human': 534380,
-    'dying light 2 stay human reloaded edition': 534380,
-  };
-
-  // ---------------------------------------------------------------------------
-  // Userscript-manager shims (Violentmonkey / Tampermonkey / Greasemonkey)
-  // ---------------------------------------------------------------------------
 
   const GMAPI = (typeof GM !== 'undefined') ? GM : null;
 
@@ -228,97 +158,6 @@
     });
   }
 
-  /**
-   * Turns the probe reports into a plain-English verdict.
-   *
-   * The probes are chosen to change exactly one variable at a time:
-   *
-   *   root     https://steamcommunity.com/            host reachable?
-   *   deep     .../login/home/                        deep path, no redirect
-   *   redirect .../my/                                redirects, no query string
-   *   feed     .../my/games?tab=all&xml=1             redirects AND has a query
-   *   store    store.steampowered.com userdata        signed in?
-   *
-   * `status: 0` means the request never completed at the network layer. Any
-   * real status means the network is fine and the problem sits above it.
-   */
-  function interpretProbes(p) {
-    const dead = r => r && !r.ok && !r.status;
-    const live = r => r && r.ok;
-
-    if (dead(p.root) && dead(p.feed) && dead(p.store)) {
-      return { level: 'bad', text:
-        'Every host was blocked before leaving the browser \u2014 the userscript ' +
-        'manager or the extension\u2019s site-access setting, not Steam.' };
-    }
-    if (dead(p.root) && live(p.store)) {
-      return { level: 'bad', text:
-        'steamcommunity.com is unreachable at the network layer while the store ' +
-        'works. That points at DNS, an ISP, a VPN, or a firewall blocking the domain.' };
-    }
-    if (live(p.root) && dead(p.deep)) {
-      return { level: 'bad', text:
-        'The homepage loads but other paths on steamcommunity.com do not \u2014 ' +
-        'something is filtering by URL. Check content blockers.' };
-    }
-
-    // Authoritative: g_steamID on a community page. If it is present, cookies
-    // are reaching Steam and nothing below should claim otherwise.
-    const communitySignedIn = live(p.root) && Boolean(p.root.steamId);
-
-    if (live(p.root) && !communitySignedIn) {
-      return { level: 'bad', text:
-        'Steam is reachable but the requests are arriving SIGNED OUT \u2014 cookies are ' +
-        'not being attached. Everything returning 200 is a login page or an empty ' +
-        'payload. Check you are signed in at steamcommunity.com, and that the ' +
-        'userscript manager may send cookies (on Firefox, Enhanced Tracking ' +
-        'Protection can partition them away).' };
-    }
-    if (live(p.feed) && /login page/.test(p.feed.note || '')) {
-      return { level: 'bad', report: true, text:
-        'The games page redirected to sign-in even though the session looks valid.' };
-    }
-    if (live(p.feed) && p.feed.gamesFound === null) {
-      return { level: 'warn', report: true, text:
-        'Signed in, and your games page loaded \u2014 but its markup is not one this ' +
-        'parser knows. This is a one-line fix, and the report below is filled in ' +
-        'for you. Nothing is wrong with your setup.' };
-    }
-    if (p.api && p.api.ok && p.api.gamesFound > 0) {
-      return { level: 'ok', text:
-        `Signed in. The web API returned ${p.api.gamesFound} games \u2014 that is the ` +
-        'complete library and the number the badges use. (Page parsing finds fewer; ' +
-        'the page ships several small lists, which is expected.)' };
-    }
-    if (p.feed && p.feed.token && p.api && !p.api.ok && !p.feed.complete) {
-      return { level: 'bad', text:
-        'A token was found but the web API call failed. Check that ' +
-        'api.steampowered.com is allowed \u2014 a clean reinstall registers the new ' +
-        '@connect entry.' };
-    }
-    if (p.feed && p.feed.gamesFound && !p.feed.token && !p.feed.complete) {
-      return { level: 'warn', report: true, text:
-        `No web API token on the page, so the library falls back to page parsing ` +
-        `(${p.feed.gamesFound} games). That can be incomplete.` };
-    }
-    if (live(p.feed) && p.feed.gamesFound > 0) {
-      const storeNote = (p.store && p.store.ownedCount === 0)
-        ? ' You are not signed in at store.steampowered.com, so the appid supplement ' +
-          'is unavailable \u2014 harmless, names still sync.'
-        : '';
-      return { level: 'ok', text:
-        `Signed in and ${p.feed.gamesFound} games parsed.` + storeNote };
-    }
-
-    if (live(p.root) && dead(p.feed)) {
-      return { level: 'bad', report: true, text:
-        'The games page specifically is failing while the rest of steamcommunity.com ' +
-        'works. Check content blockers first.' };
-    }
-    return { level: 'warn', text:
-      'Mixed results \u2014 check the rows above. A non-zero status means the network is fine.' };
-  }
-
   function request(url) {
     const xhr = getXhr();
     if (!xhr) {
@@ -354,12 +193,435 @@
     return el;
   }
 
-  // ---------------------------------------------------------------------------
-  // Steam client
-  // ---------------------------------------------------------------------------
+  // The matcher only does what it can justify: appid, exact title, and edition
+  // suffixes. Anything else a human decides here, so every non-obvious match in
+  // this script is one a reviewer can check.
+  //
+  //   key    the Humble title, run through normalize()
+  //   value  a Steam appid (number, most precise), or a normalized Steam title
+  //
+  // To add one: open the Humble page, run steamowned.unmatched() in the console and
+  // copy the `normalized` column as the key. Find the appid in the Steam store
+  // URL (store.steampowered.com/app/<APPID>/). Add a comment saying why.
+  // Please add a case to test/matcher.test.js too.
 
-  class NotSignedInError extends Error {
-    constructor() { super('Not signed in to Steam in this browser.'); this.name = 'NotSignedInError'; }
+  const ALIASES = {
+    // Multi-copy bundles: owning the game covers the pack.
+    'among us 4 pack': 945360,                 // store.steampowered.com/app/945360
+    'ultimate chicken horse 4 pack': 386940,   // .../app/386940
+
+    // Steam keeps the year in the name and adds "40th Anniversary Edition",
+    // which no amount of suffix-stripping reconciles with Humble's wording.
+    'microsoft flight simulator 2020 premium deluxe edition': 1250410,
+
+    // Steam still lists the 2015 season as five episodes; Humble sells it whole.
+    'life is strange complete season': 319630, // "Life is Strange - Episode 1"
+
+    // Humble drops the subtitle Steam keeps.
+    'the witcher 3': 292030,                   // "The Witcher 3: Wild Hunt - Complete Edition"
+
+    // The reverse: GetOwnedGames reports this app as "Dying Light 2: Reloaded
+    // Edition", dropping the "Stay Human" that both stores keep. The library
+    // name can lag the store name, and no normalisation bridges a missing word.
+    'dying light 2 stay human': 534380,
+    'dying light 2 stay human reloaded edition': 534380,
+  };
+
+  // Multi-character romans only. Single letters (I, V, X) are left alone so
+  // "Mega Man X" never collides with "Mega Man 10".
+  const ROMAN = {
+    ii: 2, iii: 3, iv: 4, vi: 6, vii: 7, viii: 8, ix: 9, xi: 11, xii: 12,
+    xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20,
+  };
+
+  // Words that qualify an edition rather than name a game.
+  const EDITION_ADJ =
+    '(?:goty|game of the year|digital|deluxe|definitive|enhanced|complete|ultimate|' +
+    'standard|premium|collectors?|anniversary|extended|special|gold|platinum|' +
+    'legendary|day one|super|royal|ultra|essentials|extras|founders|supporter|' +
+    'limited|reloaded|directors cut|remastered|remaster|redux)';
+
+  /**
+   * A trailing edition suffix, e.g. "... Super Deluxe Edition".
+   *
+   * Qualifiers stack, so the adjective is allowed to repeat -- matching only one
+   * leaves "borderlands 4 super", which matches nothing.
+   *
+   * A bare adjective is only stripped when it is unambiguous ("GOTY",
+   * "Remastered"). Requiring the word "Edition" otherwise is what stops
+   * "Persona 5 Royal" collapsing to "Persona 5" and "Portal Reloaded" to
+   * "Portal" -- those are game names, not editions.
+   */
+  const EDITION_TAIL = new RegExp(
+    '\\s+(?:the\\s+)?(?:' +
+      '(?:' + EDITION_ADJ + '\\s+)*' + EDITION_ADJ + '\\s+(?:edition|cut|version|pack|bundle)' +
+      '|goty|game of the year|remastered|remaster|redux' +
+    ')$'
+  );
+
+  // Products that are never the base game.
+  const NON_GAME = /\b(soundtrack|ost|artbook|art book|season pass|expansion pass|wallpapers?|comic|digital book|strategy guide|manual)\b/;
+
+  /** Lowercase + de-accent + tidy symbols, but keeps ':' and '-' for subtitle splitting. */
+  function preClean(str) {
+    return String(str)
+      // Must run before NFKD: it decomposes ™ into the letters "TM" and ℠ into "SM",
+      // which would otherwise weld themselves onto the previous word.
+      .replace(/[™®©℠]/g, ' ')  // (tm) (r) (c) (sm)
+      .replace(/[\u2018\u2019\u02bc\u00b4]/g, "'") // curly apostrophes
+      .replace(/[\u201c\u201d]/g, '"')            // curly quotes
+      .replace(/[\u2010-\u2015]/g, '-')            // hyphen / en dash / em dash
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')            // combining marks (accents)
+      .toLowerCase();
+  }
+
+  /** Strips everything that is not a letter or digit. */
+  function tighten(str) {
+    return str
+      .replace(/&/g, ' and ')
+      .replace(/'/g, '')          // "meier's" -> "meiers", so a dropped apostrophe still matches
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  function normalize(str) {
+    return tighten(preClean(str));
+  }
+
+  function stripEditions(norm) {
+    let out = norm;
+    for (let i = 0; i < 3; i++) {
+      const next = out.replace(EDITION_TAIL, '');
+      if (next === out) break;
+      out = next.trim();
+    }
+    return out;
+  }
+
+  function romanize(norm) {
+    return norm.replace(/\b([ivx]{2,})\b/g, (m) => (ROMAN[m] != null ? String(ROMAN[m]) : m));
+  }
+
+  /**
+   * Library entries that are not ownership of the game.
+   *
+   * GetOwnedGames is called with include_played_free_games=1, so demos, open
+   * betas and playtests arrive as apps in their own right. Having played the
+   * "Street Fighter 6 Open Beta" is not owning Street Fighter 6.
+   *
+   * Deliberately specific: a bare /beta|alpha|trial/ would throw away real games
+   * such as Alpha Protocol.
+   */
+  const NON_OWNERSHIP =
+    /\b(?:demo|playtest|play test|open beta|closed beta|beta test|public test|test server|dedicated server|benchmark)\b/i;
+
+  /**
+   * Every spelling of one normalised string that means the same title.
+   *
+   * Covers roman numerals, and spacing: stores disagree about where the spaces
+   * go, so Steam's "HunterX" is Humble's "Hunter X". Two titles that differ only
+   * in whitespace are the same product -- whitespace is no more meaningful here
+   * than the punctuation normalize() already removes.
+   */
+  function spellings(norm) {
+    const out = new Set();
+    for (const form of [norm, romanize(norm)]) {
+      if (!form) continue;
+      out.add(form);
+      const squashed = form.replace(/ /g, '');
+      if (squashed && squashed !== form) out.add(squashed);
+    }
+    return Array.from(out);
+  }
+
+  /** Spellings of the title as written. */
+  function exactKeys(title) {
+    return spellings(normalize(title));
+  }
+
+  /**
+   * Spellings of what remains once an edition suffix is removed. Kept apart from
+   * exactKeys so a "Deluxe Edition" match can never be reported as certain --
+   * owning Borderlands 2 is not owning Borderlands 2 GOTY.
+   */
+  function editionKeys(title) {
+    const base = normalize(title);
+    const stripped = stripEditions(base);
+    if (!stripped || stripped === base) return [];
+    return spellings(stripped);
+  }
+
+  function buildIndex(record) {
+    const appIds = new Set((record.ownedAppIds || []).map(Number));
+    const full = new Map();    // exact title -> steam name
+    const edition = new Map(); // title minus its edition suffix -> steam name
+    let skipped = 0;
+
+    for (const [appid, name] of record.games) {
+      appIds.add(Number(appid));
+
+      // A demo or open beta is a separate free app, not the game.
+      if (NON_OWNERSHIP.test(name)) { skipped++; continue; }
+
+      for (const k of exactKeys(name)) if (!full.has(k)) full.set(k, name);
+      for (const k of editionKeys(name)) if (!edition.has(k)) edition.set(k, name);
+    }
+
+    if (skipped) log(`ignored ${skipped} demo/beta/playtest entries`);
+    return { appIds, full, edition, size: record.games.length };
+  }
+
+  /**
+   * Tiers, most trustworthy first:
+   *   1. appid    -> certain
+   *   2. exact    -> the same title on both sides
+   *   3. alias    -> curated
+   *   4. edition  -> same game, different edition
+   *
+   * Deliberately no fuzzy/subtitle matching. Anything normalisation cannot
+   * bridge belongs in ALIASES, where a human has checked it.
+   */
+  /** First key that is present in `map`, or null. */
+  function lookup(map, keys) {
+    for (const key of keys) {
+      if (map.has(key)) return map.get(key);
+    }
+    return null;
+  }
+
+  function matchProduct(index, title, appid) {
+    if (appid && index.appIds.has(Number(appid))) {
+      return { tier: 'appid', how: 'Steam appid ' + appid, name: null, certain: true };
+    }
+    if (!title) return null;
+    if (NON_GAME.test(normalize(title))) return null;
+
+    const asWritten = exactKeys(title);
+    const withoutEdition = editionKeys(title);
+    let hit;
+
+    hit = lookup(index.full, asWritten);
+    if (hit) return { tier: 'exact', how: 'exact title match', name: hit, certain: true };
+
+    const alias = ALIASES[normalize(title)];
+    if (typeof alias === 'number' && index.appIds.has(alias)) {
+      return { tier: 'alias', how: 'alias -> appid ' + alias, name: null, certain: true };
+    }
+    if (typeof alias === 'string' && index.full.has(alias)) {
+      return { tier: 'alias', how: 'alias -> ' + alias, name: index.full.get(alias), certain: true };
+    }
+
+    // The STEAM name carries the edition suffix and the store's title is the
+    // plain one, so you own a superset -- an edition always includes the base
+    // game. Steam renames base apps outright (292030 is now "The Witcher 3:
+    // Wild Hunt - Complete Edition"), so this is the common case. Certain.
+    hit = lookup(index.edition, asWritten);
+    if (hit) {
+      return { tier: 'edition', how: 'you own an edition that includes this game',
+               name: hit, certain: true };
+    }
+
+    // The other direction: the STORE listing carries the edition suffix and you
+    // own the plain game, so you own less than what is on sale. Owning
+    // Borderlands 2 is not owning Borderlands 2 GOTY. Never certain.
+    hit = lookup(index.full, withoutEdition);
+    if (hit) {
+      return { tier: 'edition', how: 'you own the base game, not this edition',
+               name: hit, certain: false };
+    }
+
+    hit = lookup(index.edition, withoutEdition);
+    if (hit) {
+      return { tier: 'edition', how: 'you own a different edition of this game',
+               name: hit, certain: false };
+    }
+
+    return null;
+  }
+
+  const DEFAULT_SETTINGS = { ownedDisplay: 'normal' };
+
+  const state = {
+    record: null, index: null, syncing: false, error: null,
+    testing: false, test: null, latestVersion: null,
+    settings: Object.assign({}, DEFAULT_SETTINGS),
+    stats: { seen: 0, owned: 0, hidden: 0 },
+  };
+
+  // Humble rewrites its markup regularly, so every hook is a list of candidates
+  // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
+  // on the current page.
+  //
+  // The [data-testid] hooks are the December 2026 redesign. Prefer them: the
+  // class names there are generic utilities that say nothing about the content.
+
+  const ADAPTERS = [
+    {
+      name: 'store-grid',           // store front, search results, wishlist, carousels
+      cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
+      // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
+      // element right after the rank has to be tried before the whole link.
+      titles: ['[data-testid="product-count"] + *',
+               '[data-testid="product-card-footer"] [data-testid="product-link"]',
+               'span.entity-title', '.entity-title'],
+      anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
+    },
+    {
+      name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
+      cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
+      titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
+      anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
+    },
+    {
+      name: 'product-row',          // list-style rows used on some bundle layouts
+      cards:  ['.deliverance-item', '.selector-content'],
+      titles: ['.item-title', 'h3'],
+      anchor: [],
+    },
+  ];
+
+  /**
+   * Genre, publisher, sale and bundle tiles reuse the same card markup as games:
+   * "Puzzle", "Ubisoft", "Deals Under $5" and whole bundles all arrive as titled
+   * cards. Badging those would be a false positive against any Steam game with a
+   * matching name, so they have to be excluded before matching.
+   *
+   * The discriminator is the link: only games point at /store/<slug>. Tiles can
+   * point anywhere (/games/<bundle>, /store/promo/<publisher>, even
+   * /humble-holiday-sale-2026), so this lists what a game looks like, not what a
+   * tile does. Cards with no link at all are allowed through -- bundle items
+   * have none, and the matcher is the safety net.
+   */
+  const PRODUCT_PATH = /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i;
+
+  function cardHref(card) {
+    const link = card.querySelector && card.querySelector('a[href]');
+    return link ? (link.getAttribute('href') || '') : '';
+  }
+
+  function isProductCard(card) {
+    const href = cardHref(card);
+    if (!href) return true;
+
+    // Judge the PATH only. Carousels append tracking parameters to ordinary
+    // product links, so rejecting anything containing "?" skipped every card
+    // in them -- while still letting through what it was meant to catch,
+    // since /store/search is a bad path regardless of its query.
+    return PRODUCT_PATH.test(href.split('#')[0].split('?')[0]);
+  }
+
+  // One setting, three states -- not two toggles. "Hide" always beats "dim", so
+  // independent checkboxes would have a meaningless combination.
+  const DISPLAY_MODES = [
+    ['normal', 'Normal', 'Badge owned games and leave them as they are'],
+    ['dimmed', 'Dimmed', 'Fade owned games so the rest stand out'],
+    ['hidden', 'Hidden', 'Remove owned games from the page'],
+  ];
+
+  async function loadSettings() {
+    try {
+      const raw = await storageGet(SETTINGS_KEY);
+      const saved = raw ? JSON.parse(raw) : null;
+      const mode = saved && saved.ownedDisplay;
+      return {
+        ownedDisplay: DISPLAY_MODES.some(m => m[0] === mode) ? mode : DEFAULT_SETTINGS.ownedDisplay,
+      };
+    } catch {
+      return Object.assign({}, DEFAULT_SETTINGS);
+    }
+  }
+
+  async function saveSettings() {
+    await storageSet(SETTINGS_KEY, JSON.stringify(state.settings));
+  }
+
+  /**
+   * Which treatment a matched card gets.
+   *
+   * "Hidden" only ever hides a CERTAIN match. An uncertain one means "you own
+   * some version of this" -- hiding it would silently remove a game you might
+   * not actually own, with no way to notice the match was wrong. Those are
+   * dimmed instead: still on the page, still explaining themselves on hover.
+   */
+  function displayClassFor(match) {
+    const mode = state.settings.ownedDisplay;
+    if (mode === 'dimmed') return 'steamowned-dim';
+    if (mode === 'hidden') return match.certain ? 'steamowned-hide' : 'steamowned-dim';
+    return null;
+  }
+
+  const STEAM_MARK = 'M11.98 0C5.67 0 .5 4.87 0 11.05l6.44 2.66a3.4 3.4 0 0 1 1.9-.59l2.87-4.15v-.06a4.55 4.55 0 1 1 4.55 4.55h-.11l-4.09 2.92c0 .05.01.1.01.15a3.42 3.42 0 0 1-6.78.66L.06 15.3A12 12 0 1 0 11.98 0zm-4.4 18.2l-1.48-.61a2.57 2.57 0 0 0 4.74-1.4 2.56 2.56 0 0 0-3.53-2.38l1.53.63a1.89 1.89 0 1 1-1.45 3.49l.19.08zm11.3-9.23a3.03 3.03 0 1 0-6.06 0 3.03 3.03 0 0 0 6.06 0zm-5.3 0a2.28 2.28 0 1 1 4.55 0 2.28 2.28 0 0 1-4.56 0z';
+
+  function steamIcon(cls) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    if (cls) svg.setAttribute('class', cls);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', STEAM_MARK);
+    path.setAttribute('fill', 'currentColor');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function makeBadge(match, variant) {
+    const badge = document.createElement('div');
+    const classes = ['steamowned-badge'];
+    if (variant) classes.push('steamowned-badge--' + variant);
+    if (!match.certain) classes.push('steamowned-badge--soft');
+    badge.className = classes.join(' ');
+
+    badge.appendChild(steamIcon('steamowned-badge__icon'));
+
+    const label = document.createElement('span');
+    // Only claim ownership when the titles actually matched. An edition or
+    // subtitle match means you own *a* version of this game, which is not the
+    // same as owning the product being sold.
+    label.textContent = match.certain ? 'Owned on Steam' : 'Base game owned';
+    badge.appendChild(label);
+
+    badge.title = (match.name
+      ? `Steam: “${match.name}”`
+      : 'Owned on Steam')
+      + `\n${match.how}`
+      + (match.certain ? '' : '\nThis is not necessarily the same edition.');
+    return badge;
+  }
+
+  // Void elements cannot have children. appendChild() on an <img> succeeds in
+  // the DOM API and silently renders nothing, so a badge parented to one is
+  // created, counted, and invisible. Image containers and images share naming
+  // conventions ('.entity-image-container' vs '.entity-image'), which makes
+  // this very easy to hit.
+  const VOID_TAGS = /^(?:img|input|br|hr|source|track|area|base|col|embed|link|meta|param|wbr)$/i;
+
+  function badgeHost(card, adapter) {
+    for (const sel of adapter.anchor) {
+      const el = card.querySelector(sel);
+      if (!el) continue;
+      if (VOID_TAGS.test(el.tagName)) continue;
+      // Never turn a link into the positioning context. Humble wraps card art
+      // in an <a>, and badgeCard() gives its host `position: relative` -- which
+      // makes that link the containing block. A right-anchored badge then lands
+      // against the link's box instead of the card's and is clipped away.
+      // Left-anchoring hid this, because it extended inwards.
+      if (/^a$/i.test(el.tagName)) continue;
+      return el;
+    }
+    return card;
+  }
+
+  function badgeCard(card, adapter, match) {
+    const host = badgeHost(card, adapter);
+    const cs = getComputedStyle(host);
+    if (cs.position === 'static') host.style.position = 'relative';
+    host.appendChild(makeBadge(match, null));
+    card.classList.add('steamowned-match');
+
+    const treatment = displayClassFor(match);
+    if (treatment) card.classList.add(treatment);
   }
 
   function looksLikeLoginPage(res) {
@@ -436,59 +698,6 @@
   }
 
   /**
-   * When the games page does not parse, describe what it *does* contain so the
-   * parser can be fixed without asking anyone to go spelunking in devtools.
-   */
-  function describeMarkup(html) {
-    const uniq = arr => Array.from(new Set(arr));
-    const grab = (re, group) => uniq(Array.from(html.matchAll(re)).map(m => m[group]));
-    // This output is offered as a pre-filled public GitHub issue, so it must not
-    // carry a token or say whose page it is. Steam keeps the session, the account
-    // and the name side by side: quote up to the first of them, then stop.
-    const quote = (str, max) => str.slice(0, 600).replace(/\s+/g, ' ').trim()
-      .replace(/\bey[A-Za-z0-9._-]{20,}/g, '[redacted token]')
-      .replace(/\b76561\d{5,}/g, '[redacted id]')
-      .replace(/(::|steam_?id|session_?id|persona|account|avatar|\/(?:id|profiles)\\*\/(?!:)).*/i, '$1 [redacted]')
-      .slice(0, max);
-
-    // "Steam Community :: <profile name> :: Games": show only Steam's own words.
-    const title = html.match(/<title>([\s\S]{0,200}?)<\/title>/i);
-    const titleParts = title ? title[1].split('::').map(part => part.trim()) : ['(no <title>)'];
-
-    // Where does the weight actually sit? The biggest script blocks usually
-    // hold the payload, whatever key names it uses.
-    const scripts = Array.from(html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi))
-      .map(m => ({ attrs: quote(m[1], 70), len: m[2].length, head: quote(m[2], 140) }))
-      .sort((a, b) => b.len - a.len)
-      .slice(0, 5);
-
-    // Appids hide in CDN image paths even when no JSON key names them.
-    const cdnIds = grab(/steam\/apps\/(\d+)/g, 1);
-    const linkIds = grab(/\/app\/(\d+)/g, 1);
-
-    const probes = [
-      'app_id', 'appid', 'appId', '"id":', '"name":', 'capsule', 'header.jpg',
-      'library_600x900', 'window.__', 'self.__', 'INITIAL_STATE', 'application/json',
-      'g_rgProfileData', 'rgGames', 'IPlayerService', 'webapi_token', 'access_token', 'OwnedGames',
-    ];
-
-    return {
-      length: html.length,
-      title: titleParts.map((part, i) =>
-        !i || /^(games|error|sign in)$/i.test(part) ? part : '[redacted]').join(' :: '),
-      opensWith: quote(html, 180),
-      scriptCount: (html.match(/<script/gi) || []).length,
-      biggestScripts: scripts.map(x => `len=${x.len} <script ${x.attrs}> ${x.head}`),
-      cdnAppIds: `${cdnIds.length} unique (e.g. ${cdnIds.slice(0, 6).join(', ') || 'none'})`,
-      storeLinkIds: `${linkIds.length} unique (e.g. ${linkIds.slice(0, 6).join(', ') || 'none'})`,
-      probesFound: probes.filter(x => html.includes(x)),
-      gameIds: grab(/id="([^"]*game[^"]*)"/gi, 1).slice(0, 8),
-      bigDataAttrs: grab(/\s(data-[a-z-]+)="[^"]{200,}"/gi, 1).slice(0, 8),
-      bigVars: grab(/(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*[[{][^;]{200,}/g, 1).slice(0, 8),
-    };
-  }
-
-  /**
    * The signed-in user's steamID64, read from any community page.
    * Steam emits `g_steamID = false` when signed out, which is a definitive
    * signal rather than the heuristics used elsewhere.
@@ -496,10 +705,6 @@
   function parseSteamId(html) {
     const m = html.match(/g_steamID\s*=\s*"?(\d{17})"?/);
     return m ? m[1] : null;
-  }
-
-  function profileGamesUrl(steamId) {
-    return `https://steamcommunity.com/profiles/${steamId}/games?tab=all&l=english`;
   }
 
   /**
@@ -662,16 +867,24 @@
     return games;
   }
 
-  /**
-   * Reads appids + names from the profile games page (needs a Steam session).
-   *
-   * Valve retired the `xml=1` feed. It redirects to the sign-in page
-   * unconditionally, so for a signed-in user the login page bounces straight back
-   * and the request becomes an infinite redirect loop. A userscript manager
-   * follows redirects until it gives up, then reports `onerror` with status 0 --
-   * indistinguishable from a blocked request. Retrying it as a fallback is
-   * pointless: it cannot succeed. The HTML page is the only source.
-   */
+  // Reads appids + names from the profile games page (needs a Steam session).
+  //
+  // Valve retired the `xml=1` feed. It redirects to the sign-in page
+  // unconditionally, so for a signed-in user the login page bounces straight back
+  // and the request becomes an infinite redirect loop. A userscript manager
+  // follows redirects until it gives up, then reports `onerror` with status 0 --
+  // indistinguishable from a blocked request. Retrying it as a fallback is
+  // pointless: it cannot succeed. The HTML page is the only source.
+
+
+  class NotSignedInError extends Error {
+    constructor() { super('Not signed in to Steam in this browser.'); this.name = 'NotSignedInError'; }
+  }
+
+  function profileGamesUrl(steamId) {
+    return `https://steamcommunity.com/profiles/${steamId}/games?tab=all&l=english`;
+  }
+
   /**
    * Asks Steam for the library directly, using the web API token its own pages
    * carry. This is the good path: a few KB of clean JSON with appids and names,
@@ -796,60 +1009,290 @@
     } catch { return null; }
   }
 
-  // ---------------------------------------------------------------------------
-  // Settings
-  // ---------------------------------------------------------------------------
+  /**
+   * Turns the probe reports into a plain-English verdict.
+   *
+   * The probes are chosen to change exactly one variable at a time:
+   *
+   *   root     https://steamcommunity.com/            host reachable?
+   *   deep     .../login/home/                        deep path, no redirect
+   *   redirect .../my/                                redirects, no query string
+   *   feed     .../my/games?tab=all&xml=1             redirects AND has a query
+   *   store    store.steampowered.com userdata        signed in?
+   *
+   * `status: 0` means the request never completed at the network layer. Any
+   * real status means the network is fine and the problem sits above it.
+   */
+  function interpretProbes(p) {
+    const dead = r => r && !r.ok && !r.status;
+    const live = r => r && r.ok;
 
-  // One setting, three states -- not two toggles. "Hide" always beats "dim", so
-  // independent checkboxes would have a meaningless combination.
-  const DISPLAY_MODES = [
-    ['normal', 'Normal', 'Badge owned games and leave them as they are'],
-    ['dimmed', 'Dimmed', 'Fade owned games so the rest stand out'],
-    ['hidden', 'Hidden', 'Remove owned games from the page'],
-  ];
-
-  const DEFAULT_SETTINGS = { ownedDisplay: 'normal' };
-
-  async function loadSettings() {
-    try {
-      const raw = await storageGet(SETTINGS_KEY);
-      const saved = raw ? JSON.parse(raw) : null;
-      const mode = saved && saved.ownedDisplay;
-      return {
-        ownedDisplay: DISPLAY_MODES.some(m => m[0] === mode) ? mode : DEFAULT_SETTINGS.ownedDisplay,
-      };
-    } catch {
-      return Object.assign({}, DEFAULT_SETTINGS);
+    if (dead(p.root) && dead(p.feed) && dead(p.store)) {
+      return { level: 'bad', text:
+        'Every host was blocked before leaving the browser \u2014 the userscript ' +
+        'manager or the extension\u2019s site-access setting, not Steam.' };
     }
-  }
+    if (dead(p.root) && live(p.store)) {
+      return { level: 'bad', text:
+        'steamcommunity.com is unreachable at the network layer while the store ' +
+        'works. That points at DNS, an ISP, a VPN, or a firewall blocking the domain.' };
+    }
+    if (live(p.root) && dead(p.deep)) {
+      return { level: 'bad', text:
+        'The homepage loads but other paths on steamcommunity.com do not \u2014 ' +
+        'something is filtering by URL. Check content blockers.' };
+    }
 
-  async function saveSettings() {
-    await storageSet(SETTINGS_KEY, JSON.stringify(state.settings));
+    // Authoritative: g_steamID on a community page. If it is present, cookies
+    // are reaching Steam and nothing below should claim otherwise.
+    const communitySignedIn = live(p.root) && Boolean(p.root.steamId);
+
+    if (live(p.root) && !communitySignedIn) {
+      return { level: 'bad', text:
+        'Steam is reachable but the requests are arriving SIGNED OUT \u2014 cookies are ' +
+        'not being attached. Everything returning 200 is a login page or an empty ' +
+        'payload. Check you are signed in at steamcommunity.com, and that the ' +
+        'userscript manager may send cookies (on Firefox, Enhanced Tracking ' +
+        'Protection can partition them away).' };
+    }
+    if (live(p.feed) && /login page/.test(p.feed.note || '')) {
+      return { level: 'bad', report: true, text:
+        'The games page redirected to sign-in even though the session looks valid.' };
+    }
+    if (live(p.feed) && p.feed.gamesFound === null) {
+      return { level: 'warn', report: true, text:
+        'Signed in, and your games page loaded \u2014 but its markup is not one this ' +
+        'parser knows. This is a one-line fix, and the report below is filled in ' +
+        'for you. Nothing is wrong with your setup.' };
+    }
+    if (p.api && p.api.ok && p.api.gamesFound > 0) {
+      return { level: 'ok', text:
+        `Signed in. The web API returned ${p.api.gamesFound} games \u2014 that is the ` +
+        'complete library and the number the badges use. (Page parsing finds fewer; ' +
+        'the page ships several small lists, which is expected.)' };
+    }
+    if (p.feed && p.feed.token && p.api && !p.api.ok && !p.feed.complete) {
+      return { level: 'bad', text:
+        'A token was found but the web API call failed. Check that ' +
+        'api.steampowered.com is allowed \u2014 a clean reinstall registers the new ' +
+        '@connect entry.' };
+    }
+    if (p.feed && p.feed.gamesFound && !p.feed.token && !p.feed.complete) {
+      return { level: 'warn', report: true, text:
+        `No web API token on the page, so the library falls back to page parsing ` +
+        `(${p.feed.gamesFound} games). That can be incomplete.` };
+    }
+    if (live(p.feed) && p.feed.gamesFound > 0) {
+      const storeNote = (p.store && p.store.ownedCount === 0)
+        ? ' You are not signed in at store.steampowered.com, so the appid supplement ' +
+          'is unavailable \u2014 harmless, names still sync.'
+        : '';
+      return { level: 'ok', text:
+        `Signed in and ${p.feed.gamesFound} games parsed.` + storeNote };
+    }
+
+    if (live(p.root) && dead(p.feed)) {
+      return { level: 'bad', report: true, text:
+        'The games page specifically is failing while the rest of steamcommunity.com ' +
+        'works. Check content blockers first.' };
+    }
+    return { level: 'warn', text:
+      'Mixed results \u2014 check the rows above. A non-zero status means the network is fine.' };
   }
 
   /**
-   * Which treatment a matched card gets.
-   *
-   * "Hidden" only ever hides a CERTAIN match. An uncertain one means "you own
-   * some version of this" -- hiding it would silently remove a game you might
-   * not actually own, with no way to notice the match was wrong. Those are
-   * dimmed instead: still on the page, still explaining themselves on hover.
+   * When the games page does not parse, describe what it *does* contain so the
+   * parser can be fixed without asking anyone to go spelunking in devtools.
    */
-  function displayClassFor(match) {
-    const mode = state.settings.ownedDisplay;
-    if (mode === 'dimmed') return 'steamowned-dim';
-    if (mode === 'hidden') return match.certain ? 'steamowned-hide' : 'steamowned-dim';
-    return null;
+  function describeMarkup(html) {
+    const uniq = arr => Array.from(new Set(arr));
+    const grab = (re, group) => uniq(Array.from(html.matchAll(re)).map(m => m[group]));
+    // This output is offered as a pre-filled public GitHub issue, so it must not
+    // carry a token or say whose page it is. Steam keeps the session, the account
+    // and the name side by side: quote up to the first of them, then stop.
+    const quote = (str, max) => str.slice(0, 600).replace(/\s+/g, ' ').trim()
+      .replace(/\bey[A-Za-z0-9._-]{20,}/g, '[redacted token]')
+      .replace(/\b76561\d{5,}/g, '[redacted id]')
+      .replace(/(::|steam_?id|session_?id|persona|account|avatar|\/(?:id|profiles)\\*\/(?!:)).*/i, '$1 [redacted]')
+      .slice(0, max);
+
+    // "Steam Community :: <profile name> :: Games": show only Steam's own words.
+    const title = html.match(/<title>([\s\S]{0,200}?)<\/title>/i);
+    const titleParts = title ? title[1].split('::').map(part => part.trim()) : ['(no <title>)'];
+
+    // Where does the weight actually sit? The biggest script blocks usually
+    // hold the payload, whatever key names it uses.
+    const scripts = Array.from(html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi))
+      .map(m => ({ attrs: quote(m[1], 70), len: m[2].length, head: quote(m[2], 140) }))
+      .sort((a, b) => b.len - a.len)
+      .slice(0, 5);
+
+    // Appids hide in CDN image paths even when no JSON key names them.
+    const cdnIds = grab(/steam\/apps\/(\d+)/g, 1);
+    const linkIds = grab(/\/app\/(\d+)/g, 1);
+
+    const probes = [
+      'app_id', 'appid', 'appId', '"id":', '"name":', 'capsule', 'header.jpg',
+      'library_600x900', 'window.__', 'self.__', 'INITIAL_STATE', 'application/json',
+      'g_rgProfileData', 'rgGames', 'IPlayerService', 'webapi_token', 'access_token', 'OwnedGames',
+    ];
+
+    return {
+      length: html.length,
+      title: titleParts.map((part, i) =>
+        !i || /^(games|error|sign in)$/i.test(part) ? part : '[redacted]').join(' :: '),
+      opensWith: quote(html, 180),
+      scriptCount: (html.match(/<script/gi) || []).length,
+      biggestScripts: scripts.map(x => `len=${x.len} <script ${x.attrs}> ${x.head}`),
+      cdnAppIds: `${cdnIds.length} unique (e.g. ${cdnIds.slice(0, 6).join(', ') || 'none'})`,
+      storeLinkIds: `${linkIds.length} unique (e.g. ${linkIds.slice(0, 6).join(', ') || 'none'})`,
+      probesFound: probes.filter(x => html.includes(x)),
+      gameIds: grab(/id="([^"]*game[^"]*)"/gi, 1).slice(0, 8),
+      bigDataAttrs: grab(/\s(data-[a-z-]+)="[^"]{200,}"/gi, 1).slice(0, 8),
+      bigVars: grab(/(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*[[{][^;]{200,}/g, 1).slice(0, 8),
+    };
   }
 
-  // ---------------------------------------------------------------------------
-  // Update check
-  // ---------------------------------------------------------------------------
-  //
+  /**
+   * A GitHub "new issue" URL with the diagnostics already filled in, so a bug
+   * report does not depend on someone hand-copying a table out of a panel.
+   */
+  function issueUrl(title, body) {
+    const params = new URLSearchParams({ title });
+    if (body) params.set('body', body.slice(0, 4000)); // keep the URL sane
+    return URL_ISSUES + '?' + params.toString();
+  }
+
+  /** Everything the connection test learned, as markdown. */
+  function reportBody() {
+    const lines = [`**Script version:** ${VERSION}`, `**User agent:** ${navigator.userAgent}`, ''];
+    const test = state.test;
+
+    if (test) {
+      lines.push('**Connection test**', '', '```');
+      for (const r of test.probes) {
+        const status = r.ok ? `ok (${r.status})` : `${r.kind} (status ${r.status})`;
+        lines.push(`${(r.label || r.host).trim()}: ${status}${r.note ? ' - ' + r.note : ''}`);
+      }
+      lines.push('```', '', `**Verdict:** ${test.verdict.text}`, '');
+
+      const hints = test.byKey.feed && test.byKey.feed.hints;
+      if (hints) {
+        lines.push('**Page structure**', '', '```');
+        for (const [key, value] of Object.entries(hints)) {
+          lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+        }
+        lines.push('```', '');
+      }
+    }
+
+    lines.push('**What I expected / what happened**', '', '<!-- anything else worth knowing -->');
+    return lines.join('\n');
+  }
+
+  const PROBES = [
+    { key: 'root',     label: 'steamcommunity.com',     url: URL_COMMUNITY },
+    { key: 'deep',     label: '  \u21b3 deep path',         url: URL_DEEP_PATH },
+    { key: 'redirect', label: '  \u21b3 redirect (/my/)',   url: URL_MY_REDIR },
+    { key: 'feed',     label: '  \u21b3 games page',        url: URL_GAMES_HTML },
+    { key: 'xml',      label: '  \u21b3 xml feed (retired)', url: URL_GAMES_XML, informational: true },
+    { key: 'store',    label: 'store.steampowered.com', url: URL_USERDATA },
+  ];
+
+  /**
+   * Reads what a probe's body actually says. A 200 proves nothing on its own:
+   * signed out, Steam answers 200 with a login page or an empty payload.
+   */
+  function annotateProbe(report, steamIdFromRoot) {
+    const body = (report.raw && report.raw.responseText) || '';
+    if (!report.ok) return report;
+
+    if (report.key === 'root') {
+      report.steamId = parseSteamId(body);
+      report.note = report.steamId ? 'signed in' : 'SIGNED OUT (no cookies)';
+    }
+
+    if (report.key === 'feed') {
+      if (looksLikeLoginPage({ finalUrl: report.finalUrl || '', text: body })) {
+        report.note = 'login page, not your library';
+      } else {
+        const rows = parseProfileGames(body);
+        report.gamesFound = rows ? rows.length : null;
+        report.token = parseWebApiToken(body);
+        report.complete = Boolean(rows) && body.includes(SSR_BLOCK);
+        report.note = (rows ? `${rows.length} parsed from page` : 'markup not recognised')
+          + (report.token ? ', token found' : report.complete ? '' : ', NO token');
+        if (!rows) report.hints = describeMarkup(body);
+        report.steamId = steamIdFromRoot || parseProfileIdentity(body).steamId;
+      }
+    }
+
+    if (report.key === 'store') {
+      try {
+        const data = JSON.parse(body);
+        report.ownedCount = Array.isArray(data.rgOwnedApps) ? data.rgOwnedApps.length : 0;
+      } catch {
+        report.ownedCount = null;
+      }
+    }
+
+    return report;
+  }
+
+  /** The web API row: the path Connect actually uses, reported separately. */
+  async function probeWebApi(feed) {
+    if (!feed || !feed.token || !feed.steamId) return null;
+    const games = await fetchOwnedViaApi(feed.token, feed.steamId).catch(() => null);
+    return {
+      key: 'api', label: '  \u21b3 web API (used)',
+      ok: Boolean(games), status: games ? 200 : 0, informational: false,
+      note: games ? `${games.length} games` : 'call failed',
+      gamesFound: games ? games.length : null,
+    };
+  }
+
+  async function runConnectionTest() {
+    if (state.testing) return;
+    state.testing = true;
+    state.test = null;
+    renderPanel();
+
+    const probes = [];
+    const byKey = {};
+
+    for (const spec of PROBES) {
+      const report = Object.assign(await probeRequest(spec.url), {
+        key: spec.key,
+        label: spec.label,
+        informational: spec.informational || false,
+      });
+      annotateProbe(report, byKey.root && byKey.root.steamId);
+      delete report.raw; // whole page, token included, and console.log'd below
+      probes.push(report);
+      byKey[spec.key] = report;
+    }
+
+    const apiRow = await probeWebApi(byKey.feed);
+    if (apiRow) {
+      const at = probes.findIndex(r => r.key === 'xml');
+      probes.splice(at === -1 ? probes.length : at, 0, apiRow);
+      byKey.api = apiRow;
+    }
+
+    state.test = { probes, byKey, verdict: interpretProbes(byKey) };
+    state.testing = false;
+    renderPanel();
+
+    console.log(LOG, 'connection test:', state.test.verdict.text);
+    for (const r of probes) console.log(LOG, r.url || r.label, '->', r);
+    return state.test;
+  }
+
   // Userscript managers already poll @updateURL, but only about once a day and
   // some users turn it off. This surfaces a new version in the panel so people
   // are not silently stuck on an old build. It never nags: one line, one link,
   // and the result is cached for a day.
+
 
   /** -1 if a < b, 0 if equal, 1 if a > b. Numeric segments only. */
   function compareVersions(a, b) {
@@ -890,536 +1333,6 @@
       warn('update check skipped:', e.message);
     }
   }
-
-  // ---------------------------------------------------------------------------
-  // Title normalisation
-  // ---------------------------------------------------------------------------
-
-  // Multi-character romans only. Single letters (I, V, X) are left alone so
-  // "Mega Man X" never collides with "Mega Man 10".
-  const ROMAN = {
-    ii: 2, iii: 3, iv: 4, vi: 6, vii: 7, viii: 8, ix: 9, xi: 11, xii: 12,
-    xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20,
-  };
-
-  // Words that qualify an edition rather than name a game.
-  const EDITION_ADJ =
-    '(?:goty|game of the year|digital|deluxe|definitive|enhanced|complete|ultimate|' +
-    'standard|premium|collectors?|anniversary|extended|special|gold|platinum|' +
-    'legendary|day one|super|royal|ultra|essentials|extras|founders|supporter|' +
-    'limited|reloaded|directors cut|remastered|remaster|redux)';
-
-  /**
-   * A trailing edition suffix, e.g. "... Super Deluxe Edition".
-   *
-   * Qualifiers stack, so the adjective is allowed to repeat -- matching only one
-   * leaves "borderlands 4 super", which matches nothing.
-   *
-   * A bare adjective is only stripped when it is unambiguous ("GOTY",
-   * "Remastered"). Requiring the word "Edition" otherwise is what stops
-   * "Persona 5 Royal" collapsing to "Persona 5" and "Portal Reloaded" to
-   * "Portal" -- those are game names, not editions.
-   */
-  const EDITION_TAIL = new RegExp(
-    '\\s+(?:the\\s+)?(?:' +
-      '(?:' + EDITION_ADJ + '\\s+)*' + EDITION_ADJ + '\\s+(?:edition|cut|version|pack|bundle)' +
-      '|goty|game of the year|remastered|remaster|redux' +
-    ')$'
-  );
-
-  // Products that are never the base game.
-  const NON_GAME = /\b(soundtrack|ost|artbook|art book|season pass|expansion pass|wallpapers?|comic|digital book|strategy guide|manual)\b/;
-
-  /** Lowercase + de-accent + tidy symbols, but keeps ':' and '-' for subtitle splitting. */
-  function preClean(str) {
-    return String(str)
-      // Must run before NFKD: it decomposes ™ into the letters "TM" and ℠ into "SM",
-      // which would otherwise weld themselves onto the previous word.
-      .replace(/[™®©℠]/g, ' ')  // (tm) (r) (c) (sm)
-      .replace(/[\u2018\u2019\u02bc\u00b4]/g, "'") // curly apostrophes
-      .replace(/[\u201c\u201d]/g, '"')            // curly quotes
-      .replace(/[\u2010-\u2015]/g, '-')            // hyphen / en dash / em dash
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')            // combining marks (accents)
-      .toLowerCase();
-  }
-
-  /** Strips everything that is not a letter or digit. */
-  function tighten(str) {
-    return str
-      .replace(/&/g, ' and ')
-      .replace(/'/g, '')          // "meier's" -> "meiers", so a dropped apostrophe still matches
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim()
-      .replace(/\s+/g, ' ');
-  }
-
-  function normalize(str) {
-    return tighten(preClean(str));
-  }
-
-  function stripEditions(norm) {
-    let out = norm;
-    for (let i = 0; i < 3; i++) {
-      const next = out.replace(EDITION_TAIL, '');
-      if (next === out) break;
-      out = next.trim();
-    }
-    return out;
-  }
-
-  function romanize(norm) {
-    return norm.replace(/\b([ivx]{2,})\b/g, (m) => (ROMAN[m] != null ? String(ROMAN[m]) : m));
-  }
-
-  /**
-   * Library entries that are not ownership of the game.
-   *
-   * GetOwnedGames is called with include_played_free_games=1, so demos, open
-   * betas and playtests arrive as apps in their own right. Having played the
-   * "Street Fighter 6 Open Beta" is not owning Street Fighter 6.
-   *
-   * Deliberately specific: a bare /beta|alpha|trial/ would throw away real games
-   * such as Alpha Protocol.
-   */
-  const NON_OWNERSHIP =
-    /\b(?:demo|playtest|play test|open beta|closed beta|beta test|public test|test server|dedicated server|benchmark)\b/i;
-
-  /**
-   * Every spelling of one normalised string that means the same title.
-   *
-   * Covers roman numerals, and spacing: stores disagree about where the spaces
-   * go, so Steam's "HunterX" is Humble's "Hunter X". Two titles that differ only
-   * in whitespace are the same product -- whitespace is no more meaningful here
-   * than the punctuation normalize() already removes.
-   */
-  function spellings(norm) {
-    const out = new Set();
-    for (const form of [norm, romanize(norm)]) {
-      if (!form) continue;
-      out.add(form);
-      const squashed = form.replace(/ /g, '');
-      if (squashed && squashed !== form) out.add(squashed);
-    }
-    return Array.from(out);
-  }
-
-  /** Spellings of the title as written. */
-  function exactKeys(title) {
-    return spellings(normalize(title));
-  }
-
-  /**
-   * Spellings of what remains once an edition suffix is removed. Kept apart from
-   * exactKeys so a "Deluxe Edition" match can never be reported as certain --
-   * owning Borderlands 2 is not owning Borderlands 2 GOTY.
-   */
-  function editionKeys(title) {
-    const base = normalize(title);
-    const stripped = stripEditions(base);
-    if (!stripped || stripped === base) return [];
-    return spellings(stripped);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Matching
-  // ---------------------------------------------------------------------------
-
-  function buildIndex(record) {
-    const appIds = new Set((record.ownedAppIds || []).map(Number));
-    const full = new Map();    // exact title -> steam name
-    const edition = new Map(); // title minus its edition suffix -> steam name
-    let skipped = 0;
-
-    for (const [appid, name] of record.games) {
-      appIds.add(Number(appid));
-
-      // A demo or open beta is a separate free app, not the game.
-      if (NON_OWNERSHIP.test(name)) { skipped++; continue; }
-
-      for (const k of exactKeys(name)) if (!full.has(k)) full.set(k, name);
-      for (const k of editionKeys(name)) if (!edition.has(k)) edition.set(k, name);
-    }
-
-    if (skipped) log(`ignored ${skipped} demo/beta/playtest entries`);
-    return { appIds, full, edition, size: record.games.length };
-  }
-
-  /**
-   * Tiers, most trustworthy first:
-   *   1. appid    -> certain
-   *   2. exact    -> the same title on both sides
-   *   3. alias    -> curated
-   *   4. edition  -> same game, different edition
-   *
-   * Deliberately no fuzzy/subtitle matching. Anything normalisation cannot
-   * bridge belongs in ALIASES, where a human has checked it.
-   */
-  /** First key that is present in `map`, or null. */
-  function lookup(map, keys) {
-    for (const key of keys) {
-      if (map.has(key)) return map.get(key);
-    }
-    return null;
-  }
-
-  function matchProduct(index, title, appid) {
-    if (appid && index.appIds.has(Number(appid))) {
-      return { tier: 'appid', how: 'Steam appid ' + appid, name: null, certain: true };
-    }
-    if (!title) return null;
-    if (NON_GAME.test(normalize(title))) return null;
-
-    const asWritten = exactKeys(title);
-    const withoutEdition = editionKeys(title);
-    let hit;
-
-    hit = lookup(index.full, asWritten);
-    if (hit) return { tier: 'exact', how: 'exact title match', name: hit, certain: true };
-
-    const alias = ALIASES[normalize(title)];
-    if (typeof alias === 'number' && index.appIds.has(alias)) {
-      return { tier: 'alias', how: 'alias -> appid ' + alias, name: null, certain: true };
-    }
-    if (typeof alias === 'string' && index.full.has(alias)) {
-      return { tier: 'alias', how: 'alias -> ' + alias, name: index.full.get(alias), certain: true };
-    }
-
-    // The STEAM name carries the edition suffix and the store's title is the
-    // plain one, so you own a superset -- an edition always includes the base
-    // game. Steam renames base apps outright (292030 is now "The Witcher 3:
-    // Wild Hunt - Complete Edition"), so this is the common case. Certain.
-    hit = lookup(index.edition, asWritten);
-    if (hit) {
-      return { tier: 'edition', how: 'you own an edition that includes this game',
-               name: hit, certain: true };
-    }
-
-    // The other direction: the STORE listing carries the edition suffix and you
-    // own the plain game, so you own less than what is on sale. Owning
-    // Borderlands 2 is not owning Borderlands 2 GOTY. Never certain.
-    hit = lookup(index.full, withoutEdition);
-    if (hit) {
-      return { tier: 'edition', how: 'you own the base game, not this edition',
-               name: hit, certain: false };
-    }
-
-    hit = lookup(index.edition, withoutEdition);
-    if (hit) {
-      return { tier: 'edition', how: 'you own a different edition of this game',
-               name: hit, certain: false };
-    }
-
-    return null;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Humble page adapters
-  // ---------------------------------------------------------------------------
-  //
-  // Humble rewrites its markup regularly, so every hook is a list of candidates
-  // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
-  // on the current page.
-  //
-  // The [data-testid] hooks are the December 2026 redesign. Prefer them: the
-  // class names there are generic utilities that say nothing about the content.
-
-  const ADAPTERS = [
-    {
-      name: 'store-grid',           // store front, search results, wishlist, carousels
-      cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
-      // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
-      // element right after the rank has to be tried before the whole link.
-      titles: ['[data-testid="product-count"] + *',
-               '[data-testid="product-card-footer"] [data-testid="product-link"]',
-               'span.entity-title', '.entity-title'],
-      anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
-    },
-    {
-      name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
-      cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
-      titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
-      anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
-    },
-    {
-      name: 'product-row',          // list-style rows used on some bundle layouts
-      cards:  ['.deliverance-item', '.selector-content'],
-      titles: ['.item-title', 'h3'],
-      anchor: [],
-    },
-  ];
-
-  /**
-   * Genre, publisher, sale and bundle tiles reuse the same card markup as games:
-   * "Puzzle", "Ubisoft", "Deals Under $5" and whole bundles all arrive as titled
-   * cards. Badging those would be a false positive against any Steam game with a
-   * matching name, so they have to be excluded before matching.
-   *
-   * The discriminator is the link: only games point at /store/<slug>. Tiles can
-   * point anywhere (/games/<bundle>, /store/promo/<publisher>, even
-   * /humble-holiday-sale-2026), so this lists what a game looks like, not what a
-   * tile does. Cards with no link at all are allowed through -- bundle items
-   * have none, and the matcher is the safety net.
-   */
-  const PRODUCT_PATH = /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i;
-
-  function cardHref(card) {
-    const link = card.querySelector && card.querySelector('a[href]');
-    return link ? (link.getAttribute('href') || '') : '';
-  }
-
-  function isProductCard(card) {
-    const href = cardHref(card);
-    if (!href) return true;
-
-    // Judge the PATH only. Carousels append tracking parameters to ordinary
-    // product links, so rejecting anything containing "?" skipped every card
-    // in them -- while still letting through what it was meant to catch,
-    // since /store/search is a bad path regardless of its query.
-    return PRODUCT_PATH.test(href.split('#')[0].split('?')[0]);
-  }
-
-  function pick(root, selectors) {
-    for (const sel of selectors) {
-      const el = root.querySelector(sel);
-      if (el) return el;
-    }
-    return null;
-  }
-
-  function extractAppId(el) {
-    const read = (node) => {
-      if (!node || !node.getAttribute) return null;
-      const v = node.getAttribute('data-steam-appid') || node.getAttribute('data-appid');
-      return v && /^\d+$/.test(v) ? Number(v) : null;
-    };
-    const own = read(el);
-    if (own) return own;
-
-    const nested = el.querySelector?.('[data-steam-appid],[data-appid]');
-    if (nested) {
-      const v = read(nested);
-      if (v) return v;
-    }
-    const link = el.querySelector?.('a[href*="steampowered.com/app/"]');
-    if (link) {
-      const m = link.getAttribute('href').match(/\/app\/(\d+)/);
-      if (m) return Number(m[1]);
-    }
-    return null;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Badge rendering
-  // ---------------------------------------------------------------------------
-
-  const STEAM_MARK = 'M11.98 0C5.67 0 .5 4.87 0 11.05l6.44 2.66a3.4 3.4 0 0 1 1.9-.59l2.87-4.15v-.06a4.55 4.55 0 1 1 4.55 4.55h-.11l-4.09 2.92c0 .05.01.1.01.15a3.42 3.42 0 0 1-6.78.66L.06 15.3A12 12 0 1 0 11.98 0zm-4.4 18.2l-1.48-.61a2.57 2.57 0 0 0 4.74-1.4 2.56 2.56 0 0 0-3.53-2.38l1.53.63a1.89 1.89 0 1 1-1.45 3.49l.19.08zm11.3-9.23a3.03 3.03 0 1 0-6.06 0 3.03 3.03 0 0 0 6.06 0zm-5.3 0a2.28 2.28 0 1 1 4.55 0 2.28 2.28 0 0 1-4.56 0z';
-
-  function steamIcon(cls) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('aria-hidden', 'true');
-    if (cls) svg.setAttribute('class', cls);
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', STEAM_MARK);
-    path.setAttribute('fill', 'currentColor');
-    svg.appendChild(path);
-    return svg;
-  }
-
-  function makeBadge(match, variant) {
-    const badge = document.createElement('div');
-    const classes = ['steamowned-badge'];
-    if (variant) classes.push('steamowned-badge--' + variant);
-    if (!match.certain) classes.push('steamowned-badge--soft');
-    badge.className = classes.join(' ');
-
-    badge.appendChild(steamIcon('steamowned-badge__icon'));
-
-    const label = document.createElement('span');
-    // Only claim ownership when the titles actually matched. An edition or
-    // subtitle match means you own *a* version of this game, which is not the
-    // same as owning the product being sold.
-    label.textContent = match.certain ? 'Owned on Steam' : 'Base game owned';
-    badge.appendChild(label);
-
-    badge.title = (match.name
-      ? `Steam: “${match.name}”`
-      : 'Owned on Steam')
-      + `\n${match.how}`
-      + (match.certain ? '' : '\nThis is not necessarily the same edition.');
-    return badge;
-  }
-
-  // Void elements cannot have children. appendChild() on an <img> succeeds in
-  // the DOM API and silently renders nothing, so a badge parented to one is
-  // created, counted, and invisible. Image containers and images share naming
-  // conventions ('.entity-image-container' vs '.entity-image'), which makes
-  // this very easy to hit.
-  const VOID_TAGS = /^(?:img|input|br|hr|source|track|area|base|col|embed|link|meta|param|wbr)$/i;
-
-  function badgeHost(card, adapter) {
-    for (const sel of adapter.anchor) {
-      const el = card.querySelector(sel);
-      if (!el) continue;
-      if (VOID_TAGS.test(el.tagName)) continue;
-      // Never turn a link into the positioning context. Humble wraps card art
-      // in an <a>, and badgeCard() gives its host `position: relative` -- which
-      // makes that link the containing block. A right-anchored badge then lands
-      // against the link's box instead of the card's and is clipped away.
-      // Left-anchoring hid this, because it extended inwards.
-      if (/^a$/i.test(el.tagName)) continue;
-      return el;
-    }
-    return card;
-  }
-
-  function badgeCard(card, adapter, match) {
-    const host = badgeHost(card, adapter);
-    const cs = getComputedStyle(host);
-    if (cs.position === 'static') host.style.position = 'relative';
-    host.appendChild(makeBadge(match, null));
-    card.classList.add('steamowned-match');
-
-    const treatment = displayClassFor(match);
-    if (treatment) card.classList.add(treatment);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Scanning
-  // ---------------------------------------------------------------------------
-
-  const state = {
-    record: null, index: null, syncing: false, error: null,
-    testing: false, test: null, latestVersion: null,
-    settings: Object.assign({}, DEFAULT_SETTINGS),
-    stats: { seen: 0, owned: 0, hidden: 0 },
-  };
-
-  /**
-   * Counts what is on the page right now, rather than accumulating.
-   *
-   * Humble rebuilds its cards on resize, so an accumulating total counted the
-   * same games again every time the layout changed -- the panel doubled while
-   * the badges stayed put. Reading the DOM cannot drift.
-   */
-  function refreshStats() {
-    state.stats = {
-      seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
-      owned: document.querySelectorAll('.steamowned-badge').length,
-      hidden: document.querySelectorAll('.steamowned-hide').length,
-    };
-  }
-
-  function scan() {
-    if (!state.index) return;
-    let fresh = 0;
-
-    for (const adapter of ADAPTERS) {
-      for (const cardSel of adapter.cards) {
-        document.querySelectorAll(cardSel).forEach(card => {
-          // Humble re-renders cards in place, which can wipe a badge without
-          // replacing the card element. Re-do the ones that lost theirs.
-          const done = card.dataset.steamowned === '1';
-          const lostBadge = card.dataset.steamownedBadged === '1' && !card.querySelector('.steamowned-badge');
-          if (done && !lostBadge) return;
-
-          const titleEl = pick(card, adapter.titles);
-          const title = titleEl && titleEl.textContent.trim();
-          if (!title) return;
-
-          card.dataset.steamowned = '1';
-
-          // Not a product (genre/publisher/promo tile) -- never badge it.
-          if (!isProductCard(card)) return;
-
-          card.dataset.steamownedProduct = '1';
-          if (!done) fresh++;
-
-          const match = matchProduct(state.index, title, extractAppId(card));
-          if (match) {
-            badgeCard(card, adapter, match);
-            card.dataset.steamownedBadged = '1';
-          }
-        });
-      }
-    }
-
-    scanProductPage();
-
-    const before = `${state.stats.owned}/${state.stats.seen}`;
-    refreshStats();
-    const after = `${state.stats.owned}/${state.stats.seen}`;
-
-    if (fresh) log(`scanned ${fresh} new item(s); ${after} owned on this page`);
-    if (fresh || before !== after) renderPanel();
-  }
-
-  /** Single-product store pages get one badge next to the title. */
-  function scanProductPage() {
-    if (!PRODUCT_PATH.test(location.pathname)) return;
-
-    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
-    if (!heading || heading.dataset.steamowned) return;
-
-    const title = heading.textContent.trim();
-    if (!title) return;
-    heading.dataset.steamowned = '1';
-    heading.dataset.steamownedProduct = '1';
-
-    const match = matchProduct(state.index, title, extractAppId(document.body));
-    if (!match) return;
-
-    const badge = makeBadge(match, 'inline');
-    heading.insertAdjacentElement('afterend', badge);
-  }
-
-  /**
-   * Removes every mark this script has put on the page: badges, the data-
-   * attributes that stop cards being re-processed, and the display treatments.
-   * Shared so the two callers cannot drift -- they already had to be kept in
-   * step by hand every time a new marker was added.
-   */
-  function clearPageMarks() {
-    document.querySelectorAll('.steamowned-badge').forEach(el => el.remove());
-    document.querySelectorAll('[data-steamowned]').forEach(el => {
-      delete el.dataset.steamowned;
-      delete el.dataset.steamownedBadged;
-      delete el.dataset.steamownedProduct;
-    });
-    document.querySelectorAll('.steamowned-match').forEach(el => {
-      el.classList.remove('steamowned-match', 'steamowned-dim', 'steamowned-hide');
-    });
-    state.stats = { seen: 0, owned: 0, hidden: 0 };
-  }
-
-  function rescanAll() {
-    clearPageMarks();
-    scan();
-  }
-
-  let scanTimer = null;
-  function scheduleScan() {
-    clearTimeout(scanTimer);
-    scanTimer = setTimeout(scan, SCAN_DEBOUNCE);
-  }
-
-  function startObserver() {
-    new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
-
-    // Humble is a SPA. On navigation, clear everything and start over - React
-    // reuses nodes, so a stale badge can otherwise outlive the product it named.
-    let lastPath = location.pathname;
-    setInterval(() => {
-      if (location.pathname === lastPath) return;
-      lastPath = location.pathname;
-      rescanAll();
-    }, 700);
-  }
-
-  // ---------------------------------------------------------------------------
-  // UI
-  // ---------------------------------------------------------------------------
 
   const els = {};
 
@@ -1641,43 +1554,6 @@
     return alert;
   }
 
-  /**
-   * A GitHub "new issue" URL with the diagnostics already filled in, so a bug
-   * report does not depend on someone hand-copying a table out of a panel.
-   */
-  function issueUrl(title, body) {
-    const params = new URLSearchParams({ title });
-    if (body) params.set('body', body.slice(0, 4000)); // keep the URL sane
-    return URL_ISSUES + '?' + params.toString();
-  }
-
-  /** Everything the connection test learned, as markdown. */
-  function reportBody() {
-    const lines = [`**Script version:** ${VERSION}`, `**User agent:** ${navigator.userAgent}`, ''];
-    const test = state.test;
-
-    if (test) {
-      lines.push('**Connection test**', '', '```');
-      for (const r of test.probes) {
-        const status = r.ok ? `ok (${r.status})` : `${r.kind} (status ${r.status})`;
-        lines.push(`${(r.label || r.host).trim()}: ${status}${r.note ? ' - ' + r.note : ''}`);
-      }
-      lines.push('```', '', `**Verdict:** ${test.verdict.text}`, '');
-
-      const hints = test.byKey.feed && test.byKey.feed.hints;
-      if (hints) {
-        lines.push('**Page structure**', '', '```');
-        for (const [key, value] of Object.entries(hints)) {
-          lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
-        }
-        lines.push('```', '');
-      }
-    }
-
-    lines.push('**What I expected / what happened**', '', '<!-- anything else worth knowing -->');
-    return lines.join('\n');
-  }
-
   function issueLink(title) {
     return h('a', {
       class: 'steamowned-link',
@@ -1747,9 +1623,156 @@
     return wrap;
   }
 
-  // ---------------------------------------------------------------------------
-  // Actions
-  // ---------------------------------------------------------------------------
+  function pick(root, selectors) {
+    for (const sel of selectors) {
+      const el = root.querySelector(sel);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function extractAppId(el) {
+    const read = (node) => {
+      if (!node || !node.getAttribute) return null;
+      const v = node.getAttribute('data-steam-appid') || node.getAttribute('data-appid');
+      return v && /^\d+$/.test(v) ? Number(v) : null;
+    };
+    const own = read(el);
+    if (own) return own;
+
+    const nested = el.querySelector?.('[data-steam-appid],[data-appid]');
+    if (nested) {
+      const v = read(nested);
+      if (v) return v;
+    }
+    const link = el.querySelector?.('a[href*="steampowered.com/app/"]');
+    if (link) {
+      const m = link.getAttribute('href').match(/\/app\/(\d+)/);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  }
+
+  /**
+   * Counts what is on the page right now, rather than accumulating.
+   *
+   * Humble rebuilds its cards on resize, so an accumulating total counted the
+   * same games again every time the layout changed -- the panel doubled while
+   * the badges stayed put. Reading the DOM cannot drift.
+   */
+  function refreshStats() {
+    state.stats = {
+      seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
+      owned: document.querySelectorAll('.steamowned-badge').length,
+      hidden: document.querySelectorAll('.steamowned-hide').length,
+    };
+  }
+
+  function scan() {
+    if (!state.index) return;
+    let fresh = 0;
+
+    for (const adapter of ADAPTERS) {
+      for (const cardSel of adapter.cards) {
+        document.querySelectorAll(cardSel).forEach(card => {
+          // Humble re-renders cards in place, which can wipe a badge without
+          // replacing the card element. Re-do the ones that lost theirs.
+          const done = card.dataset.steamowned === '1';
+          const lostBadge = card.dataset.steamownedBadged === '1' && !card.querySelector('.steamowned-badge');
+          if (done && !lostBadge) return;
+
+          const titleEl = pick(card, adapter.titles);
+          const title = titleEl && titleEl.textContent.trim();
+          if (!title) return;
+
+          card.dataset.steamowned = '1';
+
+          // Not a product (genre/publisher/promo tile) -- never badge it.
+          if (!isProductCard(card)) return;
+
+          card.dataset.steamownedProduct = '1';
+          if (!done) fresh++;
+
+          const match = matchProduct(state.index, title, extractAppId(card));
+          if (match) {
+            badgeCard(card, adapter, match);
+            card.dataset.steamownedBadged = '1';
+          }
+        });
+      }
+    }
+
+    scanProductPage();
+
+    const before = `${state.stats.owned}/${state.stats.seen}`;
+    refreshStats();
+    const after = `${state.stats.owned}/${state.stats.seen}`;
+
+    if (fresh) log(`scanned ${fresh} new item(s); ${after} owned on this page`);
+    if (fresh || before !== after) renderPanel();
+  }
+
+  /** Single-product store pages get one badge next to the title. */
+  function scanProductPage() {
+    if (!PRODUCT_PATH.test(location.pathname)) return;
+
+    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
+    if (!heading || heading.dataset.steamowned) return;
+
+    const title = heading.textContent.trim();
+    if (!title) return;
+    heading.dataset.steamowned = '1';
+    heading.dataset.steamownedProduct = '1';
+
+    const match = matchProduct(state.index, title, extractAppId(document.body));
+    if (!match) return;
+
+    const badge = makeBadge(match, 'inline');
+    heading.insertAdjacentElement('afterend', badge);
+  }
+
+  /**
+   * Removes every mark this script has put on the page: badges, the data-
+   * attributes that stop cards being re-processed, and the display treatments.
+   * Shared so the two callers cannot drift -- they already had to be kept in
+   * step by hand every time a new marker was added.
+   */
+  function clearPageMarks() {
+    document.querySelectorAll('.steamowned-badge').forEach(el => el.remove());
+    document.querySelectorAll('[data-steamowned]').forEach(el => {
+      delete el.dataset.steamowned;
+      delete el.dataset.steamownedBadged;
+      delete el.dataset.steamownedProduct;
+    });
+    document.querySelectorAll('.steamowned-match').forEach(el => {
+      el.classList.remove('steamowned-match', 'steamowned-dim', 'steamowned-hide');
+    });
+    state.stats = { seen: 0, owned: 0, hidden: 0 };
+  }
+
+  function rescanAll() {
+    clearPageMarks();
+    scan();
+  }
+
+  let scanTimer = null;
+  function scheduleScan() {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scan, SCAN_DEBOUNCE);
+  }
+
+  function startObserver() {
+    new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+
+    // Humble is a SPA. On navigation, clear everything and start over - React
+    // reuses nodes, so a stale badge can otherwise outlive the product it named.
+    let lastPath = location.pathname;
+    setInterval(() => {
+      if (location.pathname === lastPath) return;
+      lastPath = location.pathname;
+      rescanAll();
+    }, 700);
+  }
 
   async function refresh({ interactive = false, silent = false } = {}) {
     if (state.syncing) return;
@@ -1780,104 +1803,6 @@
     }
   }
 
-  const PROBES = [
-    { key: 'root',     label: 'steamcommunity.com',     url: URL_COMMUNITY },
-    { key: 'deep',     label: '  \u21b3 deep path',         url: URL_DEEP_PATH },
-    { key: 'redirect', label: '  \u21b3 redirect (/my/)',   url: URL_MY_REDIR },
-    { key: 'feed',     label: '  \u21b3 games page',        url: URL_GAMES_HTML },
-    { key: 'xml',      label: '  \u21b3 xml feed (retired)', url: URL_GAMES_XML, informational: true },
-    { key: 'store',    label: 'store.steampowered.com', url: URL_USERDATA },
-  ];
-
-  /**
-   * Reads what a probe's body actually says. A 200 proves nothing on its own:
-   * signed out, Steam answers 200 with a login page or an empty payload.
-   */
-  function annotateProbe(report, steamIdFromRoot) {
-    const body = (report.raw && report.raw.responseText) || '';
-    if (!report.ok) return report;
-
-    if (report.key === 'root') {
-      report.steamId = parseSteamId(body);
-      report.note = report.steamId ? 'signed in' : 'SIGNED OUT (no cookies)';
-    }
-
-    if (report.key === 'feed') {
-      if (looksLikeLoginPage({ finalUrl: report.finalUrl || '', text: body })) {
-        report.note = 'login page, not your library';
-      } else {
-        const rows = parseProfileGames(body);
-        report.gamesFound = rows ? rows.length : null;
-        report.token = parseWebApiToken(body);
-        report.complete = Boolean(rows) && body.includes(SSR_BLOCK);
-        report.note = (rows ? `${rows.length} parsed from page` : 'markup not recognised')
-          + (report.token ? ', token found' : report.complete ? '' : ', NO token');
-        if (!rows) report.hints = describeMarkup(body);
-        report.steamId = steamIdFromRoot || parseProfileIdentity(body).steamId;
-      }
-    }
-
-    if (report.key === 'store') {
-      try {
-        const data = JSON.parse(body);
-        report.ownedCount = Array.isArray(data.rgOwnedApps) ? data.rgOwnedApps.length : 0;
-      } catch {
-        report.ownedCount = null;
-      }
-    }
-
-    return report;
-  }
-
-  /** The web API row: the path Connect actually uses, reported separately. */
-  async function probeWebApi(feed) {
-    if (!feed || !feed.token || !feed.steamId) return null;
-    const games = await fetchOwnedViaApi(feed.token, feed.steamId).catch(() => null);
-    return {
-      key: 'api', label: '  \u21b3 web API (used)',
-      ok: Boolean(games), status: games ? 200 : 0, informational: false,
-      note: games ? `${games.length} games` : 'call failed',
-      gamesFound: games ? games.length : null,
-    };
-  }
-
-  async function runConnectionTest() {
-    if (state.testing) return;
-    state.testing = true;
-    state.test = null;
-    renderPanel();
-
-    const probes = [];
-    const byKey = {};
-
-    for (const spec of PROBES) {
-      const report = Object.assign(await probeRequest(spec.url), {
-        key: spec.key,
-        label: spec.label,
-        informational: spec.informational || false,
-      });
-      annotateProbe(report, byKey.root && byKey.root.steamId);
-      delete report.raw; // whole page, token included, and console.log'd below
-      probes.push(report);
-      byKey[spec.key] = report;
-    }
-
-    const apiRow = await probeWebApi(byKey.feed);
-    if (apiRow) {
-      const at = probes.findIndex(r => r.key === 'xml');
-      probes.splice(at === -1 ? probes.length : at, 0, apiRow);
-      byKey.api = apiRow;
-    }
-
-    state.test = { probes, byKey, verdict: interpretProbes(byKey) };
-    state.testing = false;
-    renderPanel();
-
-    console.log(LOG, 'connection test:', state.test.verdict.text);
-    for (const r of probes) console.log(LOG, r.url || r.label, '->', r);
-    return state.test;
-  }
-
   async function disconnectLibrary() {
     await storageDel(STORE_KEY);
     state.record = null;
@@ -1886,10 +1811,6 @@
     clearPageMarks();
     renderPanel();
   }
-
-  // ---------------------------------------------------------------------------
-  // Console helpers - `steamowned.diagnose()` etc.
-  // ---------------------------------------------------------------------------
 
   const api = {
     version: VERSION,
@@ -1986,11 +1907,7 @@
     },
   };
 
-  // ---------------------------------------------------------------------------
-  // Styles
-  // ---------------------------------------------------------------------------
-
-  const CSS = `
+  var CSS = `
 /* Top-right: Humble draws its own diagonal "EARLY ACCESS" / "NEW" ribbon across
    the top-left corner. This only works because badgeHost() refuses to position
    the badge against a link -- see the note there before changing either. */
@@ -2138,10 +2055,6 @@
 }
 `;
 
-  // ---------------------------------------------------------------------------
-  // Boot
-  // ---------------------------------------------------------------------------
-
   async function init() {
     addStyle(CSS);
 
@@ -2195,4 +2108,5 @@
     : setTimeout(init, 2000); // Safari
   if (document.readyState === 'complete') start();
   else window.addEventListener('load', start, { once: true });
+
 })();

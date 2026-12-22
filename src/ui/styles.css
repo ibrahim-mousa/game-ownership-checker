@@ -1,0 +1,145 @@
+/* Top-right: Humble draws its own diagonal "EARLY ACCESS" / "NEW" ribbon across
+   the top-left corner. This only works because badgeHost() refuses to position
+   the badge against a link -- see the note there before changing either. */
+.steamowned-badge{
+  position:absolute; top:8px; right:8px; z-index:30;
+  display:inline-flex; align-items:center; gap:5px;
+  padding:3px 7px; border-radius:3px;
+  background:rgba(23,40,56,.94);
+  color:#66c0f4;
+  border:1px solid rgba(102,192,244,.5);
+  font:700 9.5px/1.25 "Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif;
+  letter-spacing:.075em; text-transform:uppercase; white-space:nowrap;
+  box-shadow:0 1px 6px rgba(0,0,0,.45);
+  pointer-events:auto;
+}
+.steamowned-badge__icon{width:11px;height:11px;flex:0 0 auto;opacity:.95}
+.steamowned-badge--soft{color:#a7cfe4;border-color:rgba(167,207,228,.45);border-style:dashed}
+.steamowned-badge--inline{position:static;margin:10px 0 0;display:inline-flex}
+/* Ranked rows have a 142px thumbnail: the label only fits without the icon. */
+[data-testid="product-row-image"] .steamowned-badge__icon{display:none}
+
+/* Card treatments. The badge dims along with the card: opacity and filter on an
+   ancestor apply to its whole subtree, and a child cannot be made more opaque
+   than its parent. Hovering restores the card so a dimmed listing stays
+   readable and clickable. */
+.steamowned-dim{
+  opacity:.45; filter:grayscale(.85);
+  transition:opacity .15s ease, filter .15s ease;
+}
+.steamowned-dim:hover{opacity:1; filter:grayscale(0)}
+.steamowned-hide{display:none !important}
+/* A card is often alone in a carousel slide or list item. Collapse that too, or
+   the hidden card leaves a hole. Separate from the rule above, so a browser
+   without :has() still hides the card. */
+:has(> .steamowned-hide:only-child),
+:has(> :only-child > .steamowned-hide:only-child){display:none !important}
+
+.steamowned-root{position:fixed;right:18px;bottom:18px;z-index:2147483000;
+  font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif}
+
+.steamowned-launcher{
+  display:flex;align-items:center;gap:7px;margin-left:auto;
+  padding:8px 13px;border-radius:999px;cursor:pointer;
+  background:#1b2838;color:#c7d5e0;border:1px solid rgba(102,192,244,.35);
+  font-family:inherit;font-size:12px;font-weight:600;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.4);
+  transition:background .15s ease,border-color .15s ease;
+}
+.steamowned-launcher:hover{background:#24384d;border-color:rgba(102,192,244,.7)}
+.steamowned-launcher__icon{width:15px;height:15px;color:#66c0f4}
+.steamowned-launcher--connected .steamowned-launcher__icon{color:#5ba32b}
+
+.steamowned-panel{
+  width:288px;margin-bottom:10px;border-radius:8px;overflow:hidden;
+  background:#12212f;border:1px solid rgba(102,192,244,.22);
+  box-shadow:0 12px 34px rgba(0,0,0,.55);color:#c7d5e0;
+}
+.steamowned-panel[hidden]{display:none}
+.steamowned-panel__body{padding:16px}
+
+.steamowned-update{
+  display:flex;align-items:center;gap:7px;
+  padding:9px 16px;text-decoration:none;
+  background:rgba(102,192,244,.12);
+  border-bottom:1px solid rgba(102,192,244,.25);
+  color:#66c0f4;font-family:inherit;font-size:11px;font-weight:600;line-height:1.3;
+}
+.steamowned-update:hover{background:rgba(102,192,244,.2)}
+.steamowned-update__dot{
+  width:6px;height:6px;border-radius:50%;flex:0 0 auto;
+  background:#66c0f4;box-shadow:0 0 0 3px rgba(102,192,244,.25);
+}
+
+.steamowned-title{margin:0 0 7px;font-size:14px;font-weight:700;color:#fff}
+.steamowned-copy{margin:0 0 13px;font-size:11.5px;line-height:1.55;color:#8fa3b5}
+.steamowned-status{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:700;color:#fff}
+.steamowned-check{color:#5ba32b;font-size:15px}
+.steamowned-persona{margin:7px 0 0;font-size:12px;color:#66c0f4;font-weight:600}
+.steamowned-count{margin:4px 0 0;font-size:12.5px;color:#c7d5e0}
+.steamowned-sub{margin:2px 0 0;font-size:11px;color:#7f93a5}
+
+.steamowned-modes{margin-top:14px;padding-top:12px;border-top:1px solid rgba(199,213,224,.12)}
+.steamowned-modes__label{
+  display:block;margin-bottom:7px;font-size:10px;font-weight:700;
+  letter-spacing:.06em;text-transform:uppercase;color:#8fa3b5;
+}
+.steamowned-modes__group{display:flex;gap:0;border-radius:4px;overflow:hidden}
+.steamowned-mode{
+  flex:1;padding:7px 6px;cursor:pointer;
+  background:#1b2838;color:#8fa3b5;border:1px solid rgba(199,213,224,.15);
+  border-right-width:0;font-family:inherit;font-size:11px;font-weight:600;line-height:1;transition:background .15s ease;
+}
+.steamowned-mode:last-child{border-right-width:1px}
+.steamowned-mode:hover{background:#24384d;color:#c7d5e0}
+.steamowned-mode.is-active{background:#2a475e;color:#fff;border-color:rgba(102,192,244,.5)}
+.steamowned-modes__note{margin:8px 0 0;font-size:10.5px;line-height:1.5;color:#7f93a5}
+
+.steamowned-actions{display:flex;gap:8px;margin-top:14px}
+.steamowned-btn{
+  flex:1;padding:8px 10px;border-radius:4px;cursor:pointer;
+  background:#2a475e;color:#c7d5e0;border:1px solid transparent;
+  font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;transition:background .15s ease;
+}
+.steamowned-btn:hover:not(:disabled){background:#35566f}
+.steamowned-btn:disabled{opacity:.6;cursor:default}
+.steamowned-btn--primary{background:#66c0f4;color:#0d1b26}
+.steamowned-btn--primary:hover:not(:disabled){background:#8ed2fb}
+.steamowned-btn--ghost{flex:0 0 auto;background:transparent;border-color:rgba(199,213,224,.25);color:#8fa3b5}
+.steamowned-btn--ghost:hover{background:rgba(199,213,224,.08)}
+
+.steamowned-link{display:inline-block;margin-top:11px;font-size:11.5px;color:#66c0f4;text-decoration:none}
+.steamowned-link:hover{text-decoration:underline}
+.steamowned-fineprint{margin:11px 0 0;font-size:10.5px;line-height:1.5;color:#6b7f91}
+.steamowned-alert{
+  margin:0 0 12px;padding:9px 10px;border-radius:4px;
+  background:rgba(214,92,74,.12);border:1px solid rgba(214,92,74,.4);
+  font-size:11px;line-height:1.5;color:#e6b0a6;
+}
+.steamowned-alert strong{color:#f0c4bb;font-weight:700}
+.steamowned-alert .steamowned-link{margin-top:6px;color:#f0c4bb;text-decoration:underline}
+
+.steamowned-diag{margin-top:12px;padding-top:11px;border-top:1px solid rgba(199,213,224,.12)}
+.steamowned-linkbtn{
+  padding:0;background:none;border:0;cursor:pointer;
+  color:#66c0f4;font-family:inherit;font-size:11px;font-weight:600;text-decoration:underline;
+  line-height:2.2; /* no padding, so this is the click area: 24px */
+}
+.steamowned-linkbtn:disabled{opacity:.6;cursor:default;text-decoration:none}
+.steamowned-diag__rows{margin-top:9px;display:flex;flex-direction:column;gap:4px}
+.steamowned-diag__row{display:flex;justify-content:space-between;gap:8px;font-size:10.5px}
+.steamowned-diag__host{color:#8fa3b5;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.steamowned-diag__state{font-weight:700}
+.steamowned-diag__state.is-ok{color:#5ba32b}
+.steamowned-diag__state.is-bad{color:#d65c4a}
+.steamowned-diag__state.is-muted{color:#6b7f91;font-weight:400}
+.steamowned-diag__verdict{margin:9px 0 0;font-size:10.5px;line-height:1.5;color:#8fa3b5}
+.steamowned-diag__verdict--bad{color:#e6b0a6}
+.steamowned-diag__verdict--ok{color:#9ec97f}
+.steamowned-diag__label{margin:10px 0 4px;font-size:10px;font-weight:700;letter-spacing:.06em;
+  text-transform:uppercase;color:#8fa3b5}
+.steamowned-diag__pre{
+  margin:0;padding:8px;max-height:150px;overflow:auto;
+  background:rgba(0,0,0,.28);border-radius:3px;
+  font:400 10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:#a8bccd;white-space:pre-wrap;word-break:break-word;user-select:text;
+}

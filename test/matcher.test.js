@@ -1,8 +1,6 @@
 /*
  * Matcher tests — run with:  node test/matcher.test.js
  *
- * No dependencies and no build step.
- *
  * Adding an entry to ALIASES, or touching normalisation? Add a case here.
  * The "must NOT match" half is the important half: a wrong badge is worse
  * than a missing one.

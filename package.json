@@ -1,0 +1,14 @@
+{
+  "name": "owned-on-steam",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "rollup -c",
+    "dev": "rollup -c --watch",
+    "pretest": "npm run build",
+    "test": "node test/run.js"
+  },
+  "devDependencies": {
+    "rollup": "^4.71.1"
+  }
+}
