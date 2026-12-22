@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.2
+// @version      3.6.3
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -75,7 +75,7 @@
   // Config
   // ---------------------------------------------------------------------------
 
-  const VERSION       = '3.6.2';
+  const VERSION       = '3.6.3';
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -92,7 +92,7 @@
   const URL_MY_REDIR  = 'https://steamcommunity.com/my/';
   const URL_USERDATA  = 'https://store.steampowered.com/dynamicstore/userdata/';
   const URL_OWNED_API = 'https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/';
-  const URL_LOGIN     = 'https://store.steampowered.com/login/';
+  const URL_LOGIN     = 'https://steamcommunity.com/login/home/'; // not the store's: the library is read from here
   const URL_ISSUES    = 'https://github.com/ibrahim-mousa/game-ownership-checker/issues/new';
   const URL_SCRIPT    = 'https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js';
 
@@ -1537,10 +1537,7 @@
     if (state.syncing) connect.disabled = true;
 
     body.appendChild(h('div', { class: 'steamowned-actions' }, connect));
-    body.appendChild(h('a', {
-      class: 'steamowned-link', href: URL_LOGIN, target: '_blank', rel: 'noopener',
-      text: 'Not signed in? Open Steam →',
-    }));
+    body.appendChild(signInLink('Not signed in? Open Steam →'));
     body.appendChild(h('p', { class: 'steamowned-fineprint', text:
       'Your library never leaves this browser.' }));
     body.appendChild(diagnosticsSection());
@@ -1588,11 +1585,19 @@
     return body;
   }
 
+  function signInLink(text) {
+    return h('a', { class: 'steamowned-link', href: URL_LOGIN, target: '_blank', rel: 'noopener', text });
+  }
+
   function errorAlert() {
     const alert = h('div', { class: 'steamowned-alert' },
       h('strong', { text: state.error.title }),
       h('span', { text: state.error.detail }));
 
+    if (state.error.signIn) {
+      alert.appendChild(h('br'));
+      alert.appendChild(signInLink('Sign in to Steam →'));
+    }
     if (state.error.report) {
       alert.appendChild(h('br'));
       alert.appendChild(issueLink('Sync failed: ' + String(state.error.detail).slice(0, 80)));
@@ -1726,6 +1731,7 @@
         state.error = {
           title: 'You are not signed in to Steam. ',
           detail: 'Open Steam in another tab, sign in, then try again.',
+          signIn: true,
         };
       } else {
         state.error = { title: 'Could not reach Steam. ', detail: err.message, report: true };

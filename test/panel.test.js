@@ -23,7 +23,7 @@ function check(name, ok, detail) {
 const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
                  'runConnectionTest', 'interpretProbes', 'buildIndex', 'isProductCard',
                  'badgeHost', 'badgeCard', 'issueUrl', 'reportBody', 'refreshStats', 'scan', 'compareVersions', 'updateAvailable',
-                 'displayClassFor', 'DISPLAY_MODES', 'loadSettings'];
+                 'displayClassFor', 'DISPLAY_MODES', 'loadSettings', 'refresh'];
 
 // --- Clicking a panel button must not close the panel ------------------------
 //
@@ -494,8 +494,39 @@ const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
       M.interpretProbes({ root: rootIn, deep: fine, redirect: fine, feed: feedNoToken, xml: dead, store: storeIn }).text));
 }
 
+// --- "You are not signed in" comes with a link to sign in ---------------------
+//
+// It has to be steamcommunity.com: that is the session the library is read
+// from, and Steam's store keeps a separate one.
+async function checkSignInLink() {
+  const LOGIN = 'https://steamcommunity.com/login/home/';
+  // Signed out, Steam answers 200 with its login page.
+  const signedOut = opts => setTimeout(() => opts.onload({
+    status: 200, responseText: '', finalUrl: LOGIN + '?goto=%2Fmy%2Fgames%3Ftab%3Dall' }), 0);
+  const library = { games: [], syncedAt: 0 };
+
+  const CASES = [
+    [true,  'before connecting',             signedOut, null],
+    [true,  'when already connected',        signedOut, library],
+    [false, 'not when Steam is unreachable', undefined, library],
+  ];
+  for (const [want, name, xhr, record] of CASES) {
+    installGlobals({ xhr });
+    const M = loadUserscript(EXPORTS);
+    M.state.record = record;
+    M.mountUI();
+    await M.refresh({ silent: true });
+
+    const alert = find(M.els.panel, n => n.className === 'steamowned-alert');
+    const link = alert && find(alert, n => n.attrs.href === LOGIN && n.attrs.target === '_blank');
+    check(`sign-in link in the error, ${name}`, Boolean(alert) && Boolean(link) === want);
+  }
+}
+
 // --- The test runs to completion and renders its results ---------------------
 (async () => {
+  await checkSignInLink();
+
   installGlobals();
   const M = loadUserscript(EXPORTS);
   M.mountUI();
