@@ -494,6 +494,13 @@ const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
       M.interpretProbes({ root: rootIn, deep: fine, redirect: fine, feed: feedNoToken, xml: dead, store: storeIn }).text));
 }
 
+// --- Font rules must be ones the browser accepts ------------------------------
+//
+// "inherit" cannot be part of a font shorthand. Browsers silently drop such a
+// rule, which left the panel's buttons at whatever size the store page uses.
+check('no font shorthand mixes in "inherit"',
+  !/font:[^;}]+\sinherit/.test(fs.readFileSync(SCRIPT, 'utf8')));
+
 // --- "You are not signed in" comes with a link to sign in ---------------------
 //
 // It has to be steamcommunity.com: that is the session the library is read

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.3
+// @version      3.6.4
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -75,7 +75,7 @@
   // Config
   // ---------------------------------------------------------------------------
 
-  const VERSION       = '3.6.3';
+  const VERSION       = '3.6.4';
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -1998,7 +1998,7 @@
   display:flex;align-items:center;gap:7px;margin-left:auto;
   padding:8px 13px;border-radius:999px;cursor:pointer;
   background:#1b2838;color:#c7d5e0;border:1px solid rgba(102,192,244,.35);
-  font:600 12px/1 inherit;box-shadow:0 4px 14px rgba(0,0,0,.4);
+  font-family:inherit;font-size:12px;font-weight:600;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.4);
   transition:background .15s ease,border-color .15s ease;
 }
 .steamowned-launcher:hover{background:#24384d;border-color:rgba(102,192,244,.7)}
@@ -2018,7 +2018,7 @@
   padding:9px 16px;text-decoration:none;
   background:rgba(102,192,244,.12);
   border-bottom:1px solid rgba(102,192,244,.25);
-  color:#66c0f4;font:600 11px/1.3 inherit;
+  color:#66c0f4;font-family:inherit;font-size:11px;font-weight:600;line-height:1.3;
 }
 .steamowned-update:hover{background:rgba(102,192,244,.2)}
 .steamowned-update__dot{
@@ -2043,7 +2043,7 @@
 .steamowned-mode{
   flex:1;padding:7px 6px;cursor:pointer;
   background:#1b2838;color:#8fa3b5;border:1px solid rgba(199,213,224,.15);
-  border-right-width:0;font:600 11px/1 inherit;transition:background .15s ease;
+  border-right-width:0;font-family:inherit;font-size:11px;font-weight:600;line-height:1;transition:background .15s ease;
 }
 .steamowned-mode:last-child{border-right-width:1px}
 .steamowned-mode:hover{background:#24384d;color:#c7d5e0}
@@ -2054,7 +2054,7 @@
 .steamowned-btn{
   flex:1;padding:8px 10px;border-radius:4px;cursor:pointer;
   background:#2a475e;color:#c7d5e0;border:1px solid transparent;
-  font:600 11.5px/1 inherit;transition:background .15s ease;
+  font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;transition:background .15s ease;
 }
 .steamowned-btn:hover:not(:disabled){background:#35566f}
 .steamowned-btn:disabled{opacity:.6;cursor:default}
@@ -2077,7 +2077,8 @@
 .steamowned-diag{margin-top:12px;padding-top:11px;border-top:1px solid rgba(199,213,224,.12)}
 .steamowned-linkbtn{
   padding:0;background:none;border:0;cursor:pointer;
-  color:#66c0f4;font:600 11px/1 inherit;text-decoration:underline;
+  color:#66c0f4;font-family:inherit;font-size:11px;font-weight:600;text-decoration:underline;
+  line-height:2.2; /* no padding, so this is the click area: 24px */
 }
 .steamowned-linkbtn:disabled{opacity:.6;cursor:default;text-decoration:none}
 .steamowned-diag__rows{margin-top:9px;display:flex;flex-direction:column;gap:4px}
