@@ -122,7 +122,7 @@ function installGlobals({ xhr } = {}) {
   global.location = { pathname: '/store' };
   global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   global.GM_addStyle = () => {};
-  global.navigator = global.navigator || { userAgent: 'test-agent' };
+  global.navigator ??= { userAgent: 'test-agent' }; // newer Node has its own, and it is read-only
   global.GM_xmlhttpRequest = xhr
     || (opts => setTimeout(() => opts.onerror({ status: 0, readyState: 4 }), 0));
 

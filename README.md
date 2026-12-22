@@ -131,13 +131,20 @@ small edit to one file.
 The code lives in `src/` and is built into `owned-on-steam.user.js`, the one file
 people install. Don't edit that file by hand: the next build overwrites it.
 
-With [Node.js](https://nodejs.org) 18 or newer:
+[mise](https://mise.jdx.dev/getting-started.html) gets the right versions of Node
+and pnpm, which are set in `mise.toml`. On Ubuntu and Debian, first run
+`sudo apt install libatomic1`, because Node needs it.
 
 ```bash
-npm install    # once
-npm run dev    # rebuilds on every save
-npm test       # builds, then runs every test
+mise install    # once: Node and pnpm
+pnpm install    # once: Rollup, which builds the script
+pnpm dev        # rebuilds on every save
+pnpm test       # builds, then runs every test
 ```
+
+If `pnpm` isn't found or is another version, [turn mise on in your
+terminal](https://mise.jdx.dev/getting-started.html#activate-mise), or put
+`mise exec --` in front of the command.
 
 To try a change, install the built file in your userscript manager. Violentmonkey
 can [reinstall it each time you save](https://violentmonkey.github.io/posts/how-to-edit-scripts-with-your-favorite-editor).
@@ -210,7 +217,7 @@ selectors, so fixing a page usually means adding one selector. Run
 ### Releasing
 
 1. Bump `@version` in [`src/header.txt`](src/header.txt).
-2. Run `npm test`, which also rebuilds `owned-on-steam.user.js`.
+2. Run `pnpm test`, which also rebuilds `owned-on-steam.user.js`.
 3. Commit everything, **including the rebuilt file**, and push to `master`.
 
 That's the whole process — userscript managers poll `@updateURL` and install the
@@ -223,7 +230,7 @@ fetches is missing from `@connect`.
 ### Running the tests
 
 ```bash
-npm test
+pnpm test
 ```
 
 The suites load the built file, so they test exactly what people install.

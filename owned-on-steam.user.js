@@ -27,7 +27,7 @@
 
 /*
  * Built from src/ in https://github.com/ibrahim-mousa/game-ownership-checker.
- * Don't edit this file: change the files in src/, then run `npm run build`.
+ * Don't edit this file: change the files in src/, then run `pnpm build`.
  *
  * How this works
  * --------------

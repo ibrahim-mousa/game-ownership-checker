@@ -5,10 +5,10 @@
   "scripts": {
     "build": "rollup -c --failAfterWarnings",
     "dev": "rollup -c --watch",
-    "pretest": "npm run build",
+    "pretest": "pnpm build",
     "test": "node test/run.js"
   },
   "devDependencies": {
-    "rollup": "^4.71.1"
+    "rollup": "^5.2.0"
   }
 }
