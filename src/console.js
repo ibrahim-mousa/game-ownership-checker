@@ -12,7 +12,7 @@ import { ADAPTERS, cardHref, isProductCard } from './stores/humble.js';
 export const api = {
   version: VERSION,
   get record() { return state.record; },
-  sync: () => refresh({ interactive: false }),
+  sync: () => refresh(),
   rescan: rescanAll,
   reset: disconnectLibrary,
   normalize,

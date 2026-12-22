@@ -23,7 +23,8 @@ function check(name, ok, detail) {
 const EXPORTS = ['state', 'els', 'mountUI', 'renderPanel', 'openPanel',
                  'runConnectionTest', 'interpretProbes', 'buildIndex', 'isProductCard',
                  'badgeHost', 'badgeCard', 'issueUrl', 'reportBody', 'refreshStats', 'scan', 'compareVersions', 'updateAvailable',
-                 'displayClassFor', 'DISPLAY_MODES', 'loadSettings', 'refresh', 'annotateProbe'];
+                 'displayClassFor', 'DISPLAY_MODES', 'loadSettings', 'refresh', 'annotateProbe',
+                 'setState', 'rescanAll'];
 
 /** Steam's games page since October 2026, reduced to its owned games. */
 const gamesPage = games => '<script type="application/json" id="valve-ssr-data">' + JSON.stringify({
@@ -340,6 +341,38 @@ const gamesPage = games => '<script type="application/json" id="valve-ssr-data">
     M.state.stats.owned === 1, `owned was ${M.state.stats.owned}`);
 }
 
+// --- The panel follows the state ----------------------------------------------
+//
+// Nothing else draws it: the rest of the script calls setState(), and the panel
+// redraws itself. A plain `state.x = ...` would leave the old value on screen.
+{
+  installGlobals();
+  const M = loadUserscript(EXPORTS);
+  let badges = 3;
+  global.document.querySelectorAll = sel =>
+    sel === '.steamowned-badge' ? Array.from({ length: badges }, () => mkNode('div')) : [];
+  const label = () => M.els.launcherLabel.textContent;
+
+  M.mountUI();
+  M.setState({ record: { games: [], syncedAt: 0 }, index: M.buildIndex({ games: [] }) });
+  check('changing the state redraws the panel', /Steam connected/.test(M.els.panel.textContent));
+  M.scan();
+  check('the button counts the owned games on the page', label() === '3 owned here', label());
+
+  // Redrawing changes the page, which starts another scan. That one has to stop.
+  const drawn = M.els.panel.children[0];
+  M.scan();
+  check('a scan that finds nothing new does not redraw', M.els.panel.children[0] === drawn);
+
+  // Humble changes pages without a reload, and pages like /about have no games.
+  badges = 0;
+  M.rescanAll();
+  check('the button forgets the previous page', label() === 'Steam library', label());
+
+  check('the state is only changed through setState()',
+    !/\bstate(\.\w+)+ = /.test(fs.readFileSync(SCRIPT, 'utf8')));
+}
+
 // --- Update notice ------------------------------------------------------------
 {
   installGlobals();
@@ -562,10 +595,35 @@ async function checkRefresh() {
   }
 }
 
+// --- A refresh that fails opens the panel again -------------------------------
+//
+// You may have closed it while waiting. A refresh that runs by itself, like the
+// daily one, must never pop the panel open.
+async function checkFailureOpensPanel() {
+  const click = M => dispatchClick(find(M.els.panel, n => n._text === 'Connect Steam'));
+  const CASES = [
+    ['a failed refresh you started opens the panel again', click, true],
+    ['a failed refresh that started by itself does not', M => M.refresh({ silent: true }), false],
+  ];
+  for (const [name, start, want] of CASES) {
+    installGlobals(); // every request fails
+    const M = loadUserscript(EXPORTS);
+    M.mountUI();
+    M.openPanel();
+    start(M);
+    dispatchClick(global.document.body);
+    const closed = M.els.panel.hidden;
+    while (M.state.syncing) await new Promise(r => setTimeout(r, 1));
+    await new Promise(r => setTimeout(r, 1));
+    check(name, closed && Boolean(M.state.error) && !M.els.panel.hidden === want);
+  }
+}
+
 // --- The test runs to completion and renders its results ---------------------
 (async () => {
   await checkSignInLink();
   await checkRefresh();
+  await checkFailureOpensPanel();
 
   installGlobals();
   const M = loadUserscript(EXPORTS);

@@ -3,8 +3,7 @@ import {
   LOG, URL_COMMUNITY, URL_DEEP_PATH, URL_GAMES_HTML, URL_GAMES_XML, URL_ISSUES, URL_MY_REDIR,
   URL_USERDATA, VERSION,
 } from '../config.js';
-import { state } from '../state.js';
-import { renderPanel } from '../ui/panel.js';
+import { setState, state } from '../state.js';
 import {
   looksLikeLoginPage, parseProfileGames, parseProfileIdentity, parseSteamId, parseWebApiToken,
   SSR_BLOCK,
@@ -255,9 +254,7 @@ async function probeWebApi(feed) {
 
 export async function runConnectionTest() {
   if (state.testing) return;
-  state.testing = true;
-  state.test = null;
-  renderPanel();
+  setState({ testing: true, test: null });
 
   const probes = [];
   const byKey = {};
@@ -281,9 +278,7 @@ export async function runConnectionTest() {
     byKey.api = apiRow;
   }
 
-  state.test = { probes, byKey, verdict: interpretProbes(byKey) };
-  state.testing = false;
-  renderPanel();
+  setState({ testing: false, test: { probes, byKey, verdict: interpretProbes(byKey) } });
 
   console.log(LOG, 'connection test:', state.test.verdict.text);
   for (const r of probes) console.log(LOG, r.url || r.label, '->', r);

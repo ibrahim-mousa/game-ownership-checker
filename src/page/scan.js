@@ -1,8 +1,7 @@
 import { log, SCAN_DEBOUNCE } from '../config.js';
 import { matchProduct } from '../matching/match.js';
-import { state } from '../state.js';
+import { setState, state } from '../state.js';
 import { ADAPTERS, isProductCard, PRODUCT_PATH } from '../stores/humble.js';
-import { renderPanel } from '../ui/panel.js';
 import { badgeCard, makeBadge } from './badge.js';
 
 export function pick(root, selectors) {
@@ -43,11 +42,14 @@ export function extractAppId(el) {
  * the badges stayed put. Reading the DOM cannot drift.
  */
 function refreshStats() {
-  state.stats = {
+  const stats = {
     seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
     owned: document.querySelectorAll('.steamowned-badge').length,
     hidden: document.querySelectorAll('.steamowned-hide').length,
   };
+  // Redrawing the panel changes the page, and that starts another scan. Without
+  // this check the two would keep each other going forever.
+  if (Object.keys(stats).some(k => stats[k] !== state.stats[k])) setState({ stats });
 }
 
 export function scan() {
@@ -85,13 +87,9 @@ export function scan() {
   }
 
   scanProductPage();
-
-  const before = `${state.stats.owned}/${state.stats.seen}`;
   refreshStats();
-  const after = `${state.stats.owned}/${state.stats.seen}`;
 
-  if (fresh) log(`scanned ${fresh} new item(s); ${after} owned on this page`);
-  if (fresh || before !== after) renderPanel();
+  if (fresh) log(`scanned ${fresh} new item(s); ${state.stats.owned}/${state.stats.seen} owned on this page`);
 }
 
 /** Single-product store pages get one badge next to the title. */
@@ -129,7 +127,7 @@ export function clearPageMarks() {
   document.querySelectorAll('.steamowned-match').forEach(el => {
     el.classList.remove('steamowned-match', 'steamowned-dim', 'steamowned-hide');
   });
-  state.stats = { seen: 0, owned: 0, hidden: 0 };
+  setState({ stats: { seen: 0, owned: 0, hidden: 0 } });
 }
 
 export function rescanAll() {

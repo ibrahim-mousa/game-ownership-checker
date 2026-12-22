@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.6.6
+// @version      3.6.7
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -47,7 +47,7 @@
 (function () {
   'use strict';
 
-  const VERSION       = '3.6.6'; // filled in by the build, from header.txt
+  const VERSION       = '3.6.7'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -443,12 +443,23 @@
 
   const DEFAULT_SETTINGS = { ownedDisplay: 'normal' };
 
+  /** What the script knows right now. Read it anywhere, but change it with setState(). */
   const state = {
     record: null, index: null, syncing: false, error: null,
     testing: false, test: null, latestVersion: null,
     settings: Object.assign({}, DEFAULT_SETTINGS),
     stats: { seen: 0, owned: 0, hidden: 0 },
   };
+
+  const listeners = [];
+
+  /** Changes the state, then tells whoever shows it. This is what redraws the panel. */
+  function setState(changes) {
+    Object.assign(state, changes);
+    for (const listener of listeners) listener();
+  }
+
+  function onStateChange(listener) { listeners.push(listener); }
 
   // Humble rewrites its markup regularly, so every hook is a list of candidates
   // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
@@ -622,6 +633,156 @@
 
     const treatment = displayClassFor(match);
     if (treatment) card.classList.add(treatment);
+  }
+
+  function pick(root, selectors) {
+    for (const sel of selectors) {
+      const el = root.querySelector(sel);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function extractAppId(el) {
+    const read = (node) => {
+      if (!node || !node.getAttribute) return null;
+      const v = node.getAttribute('data-steam-appid') || node.getAttribute('data-appid');
+      return v && /^\d+$/.test(v) ? Number(v) : null;
+    };
+    const own = read(el);
+    if (own) return own;
+
+    const nested = el.querySelector?.('[data-steam-appid],[data-appid]');
+    if (nested) {
+      const v = read(nested);
+      if (v) return v;
+    }
+    const link = el.querySelector?.('a[href*="steampowered.com/app/"]');
+    if (link) {
+      const m = link.getAttribute('href').match(/\/app\/(\d+)/);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  }
+
+  /**
+   * Counts what is on the page right now, rather than accumulating.
+   *
+   * Humble rebuilds its cards on resize, so an accumulating total counted the
+   * same games again every time the layout changed -- the panel doubled while
+   * the badges stayed put. Reading the DOM cannot drift.
+   */
+  function refreshStats() {
+    const stats = {
+      seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
+      owned: document.querySelectorAll('.steamowned-badge').length,
+      hidden: document.querySelectorAll('.steamowned-hide').length,
+    };
+    // Redrawing the panel changes the page, and that starts another scan. Without
+    // this check the two would keep each other going forever.
+    if (Object.keys(stats).some(k => stats[k] !== state.stats[k])) setState({ stats });
+  }
+
+  function scan() {
+    if (!state.index) return;
+    let fresh = 0;
+
+    for (const adapter of ADAPTERS) {
+      for (const cardSel of adapter.cards) {
+        document.querySelectorAll(cardSel).forEach(card => {
+          // Humble re-renders cards in place, which can wipe a badge without
+          // replacing the card element. Re-do the ones that lost theirs.
+          const done = card.dataset.steamowned === '1';
+          const lostBadge = card.dataset.steamownedBadged === '1' && !card.querySelector('.steamowned-badge');
+          if (done && !lostBadge) return;
+
+          const titleEl = pick(card, adapter.titles);
+          const title = titleEl && titleEl.textContent.trim();
+          if (!title) return;
+
+          card.dataset.steamowned = '1';
+
+          // Not a product (genre/publisher/promo tile) -- never badge it.
+          if (!isProductCard(card)) return;
+
+          card.dataset.steamownedProduct = '1';
+          if (!done) fresh++;
+
+          const match = matchProduct(state.index, title, extractAppId(card));
+          if (match) {
+            badgeCard(card, adapter, match);
+            card.dataset.steamownedBadged = '1';
+          }
+        });
+      }
+    }
+
+    scanProductPage();
+    refreshStats();
+
+    if (fresh) log(`scanned ${fresh} new item(s); ${state.stats.owned}/${state.stats.seen} owned on this page`);
+  }
+
+  /** Single-product store pages get one badge next to the title. */
+  function scanProductPage() {
+    if (!PRODUCT_PATH.test(location.pathname)) return;
+
+    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
+    if (!heading || heading.dataset.steamowned) return;
+
+    const title = heading.textContent.trim();
+    if (!title) return;
+    heading.dataset.steamowned = '1';
+    heading.dataset.steamownedProduct = '1';
+
+    const match = matchProduct(state.index, title, extractAppId(document.body));
+    if (!match) return;
+
+    const badge = makeBadge(match, 'inline');
+    heading.insertAdjacentElement('afterend', badge);
+  }
+
+  /**
+   * Removes every mark this script has put on the page: badges, the data-
+   * attributes that stop cards being re-processed, and the display treatments.
+   * Shared so the two callers cannot drift -- they already had to be kept in
+   * step by hand every time a new marker was added.
+   */
+  function clearPageMarks() {
+    document.querySelectorAll('.steamowned-badge').forEach(el => el.remove());
+    document.querySelectorAll('[data-steamowned]').forEach(el => {
+      delete el.dataset.steamowned;
+      delete el.dataset.steamownedBadged;
+      delete el.dataset.steamownedProduct;
+    });
+    document.querySelectorAll('.steamowned-match').forEach(el => {
+      el.classList.remove('steamowned-match', 'steamowned-dim', 'steamowned-hide');
+    });
+    setState({ stats: { seen: 0, owned: 0, hidden: 0 } });
+  }
+
+  function rescanAll() {
+    clearPageMarks();
+    scan();
+  }
+
+  let scanTimer = null;
+  function scheduleScan() {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scan, SCAN_DEBOUNCE);
+  }
+
+  function startObserver() {
+    new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+
+    // Humble is a SPA. On navigation, clear everything and start over - React
+    // reuses nodes, so a stale badge can otherwise outlive the product it named.
+    let lastPath = location.pathname;
+    setInterval(() => {
+      if (location.pathname === lastPath) return;
+      lastPath = location.pathname;
+      rescanAll();
+    }, 700);
   }
 
   function looksLikeLoginPage(res) {
@@ -1009,6 +1170,36 @@
     } catch { return null; }
   }
 
+  async function refresh({ silent = false } = {}) {
+    if (state.syncing) return;
+    setState({ syncing: true, error: null });
+
+    try {
+      const rec = await syncLibrary();
+      setState({ record: rec, index: buildIndex(rec) });
+      rescanAll();
+    } catch (err) {
+      if (err instanceof NotSignedInError) {
+        setState({ error: {
+          title: 'You are not signed in to Steam. ',
+          detail: 'Open Steam in another tab, sign in, then try again.',
+          signIn: true,
+        } });
+      } else {
+        setState({ error: { title: 'Could not reach Steam. ', detail: err.message, report: true } });
+      }
+      if (!silent) warn('sync failed:', err);
+    } finally {
+      setState({ syncing: false });
+    }
+  }
+
+  async function disconnectLibrary() {
+    await storageDel(STORE_KEY);
+    setState({ record: null, index: null, error: null });
+    clearPageMarks();
+  }
+
   /**
    * Turns the probe reports into a plain-English verdict.
    *
@@ -1253,9 +1444,7 @@
 
   async function runConnectionTest() {
     if (state.testing) return;
-    state.testing = true;
-    state.test = null;
-    renderPanel();
+    setState({ testing: true, test: null });
 
     const probes = [];
     const byKey = {};
@@ -1279,14 +1468,107 @@
       byKey.api = apiRow;
     }
 
-    state.test = { probes, byKey, verdict: interpretProbes(byKey) };
-    state.testing = false;
-    renderPanel();
+    setState({ testing: false, test: { probes, byKey, verdict: interpretProbes(byKey) } });
 
     console.log(LOG, 'connection test:', state.test.verdict.text);
     for (const r of probes) console.log(LOG, r.url || r.label, '->', r);
     return state.test;
   }
+
+  const api = {
+    version: VERSION,
+    get record() { return state.record; },
+    sync: () => refresh(),
+    rescan: rescanAll,
+    reset: disconnectLibrary,
+    normalize,
+    match: (title, appid) => state.index ? matchProduct(state.index, title, appid) : null,
+    /** Raw request probe; logs everything the manager returns. */
+    async debugFetch(url = URL_GAMES_XML) {
+      const r = await probeRequest(url);
+      console.log(LOG, r.kind, r);
+      return r;
+    },
+
+    /** Tests both Steam hosts and prints a verdict. */
+    debugAll: () => runConnectionTest(),
+
+    /** Reports every badge in the page: where it is, and whether it renders. */
+    badges() {
+      const rows = Array.from(document.querySelectorAll('.steamowned-badge')).map(el => {
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const host = el.parentElement;
+        return {
+          label: el.textContent.trim().slice(0, 24),
+          host: host ? host.tagName.toLowerCase() + (host.className ? '.' + String(host.className).split(/\s+/)[0] : '') : '(detached)',
+          hostVoid: host ? VOID_TAGS.test(host.tagName) : null,
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+          visible: rect.width > 0 && rect.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none',
+          position: cs.position,
+          zIndex: cs.zIndex,
+          hostOverflow: host ? getComputedStyle(host).overflow : null,
+        };
+      });
+      console.table(rows);
+      const shown = rows.filter(r => r.visible).length;
+      console.log(LOG, `${rows.length} badge(s) in the DOM, ${shown} actually rendering`);
+      return rows;
+    },
+
+    diagnose() {
+      const rows = [];
+      for (const adapter of ADAPTERS) {
+        for (const sel of adapter.cards) {
+          const nodes = document.querySelectorAll(sel);
+          if (!nodes.length) { rows.push({ adapter: adapter.name, selector: sel, cards: 0, titled: 0, sample: '' }); continue; }
+          let titled = 0, products = 0, sample = '';
+          nodes.forEach(n => {
+            const t = pick(n, adapter.titles);
+            if (t && t.textContent.trim()) {
+              titled++;
+              if (isProductCard(n)) products++;
+              if (!sample) sample = t.textContent.trim();
+            }
+          });
+          rows.push({ adapter: adapter.name, selector: sel, cards: nodes.length, titled, products, sample });
+        }
+      }
+      console.table(rows);
+      console.log(LOG, 'library:', state.record ? state.record.games.length + ' games' : 'not connected',
+        '| badged on this page:', state.stats.owned, '/', state.stats.seen);
+      return rows;
+    },
+    unmatched() {
+      if (!state.index) return [];
+      const rows = [];
+      const seen = new Set();
+
+      for (const adapter of ADAPTERS) {
+        for (const sel of adapter.cards) {
+          document.querySelectorAll(sel).forEach(card => {
+            const titleEl = pick(card, adapter.titles);
+            const title = titleEl && titleEl.textContent.trim();
+            if (!title || seen.has(title)) return;
+            if (!isProductCard(card)) return; // tiles are excluded by design
+            if (matchProduct(state.index, title, extractAppId(card))) return;
+
+            seen.add(title);
+            rows.push({
+              title,
+              normalized: normalize(title),
+              deEditioned: stripEditions(normalize(title)),
+              href: cardHref(card).slice(0, 60),
+            });
+          });
+        }
+      }
+      console.table(rows);
+      console.log(LOG, rows.length, 'distinct unmatched product(s)');
+      return rows;
+    },
+  };
 
   // Userscript managers already poll @updateURL, but only about once a day and
   // some users turn it off. This surfaces a new version in the panel so people
@@ -1314,7 +1596,7 @@
     try {
       const cached = JSON.parse((await storageGet(UPDATE_KEY)) || 'null');
       if (cached && Date.now() - cached.checkedAt < UPDATE_EVERY) {
-        state.latestVersion = cached.version;
+        setState({ latestVersion: cached.version });
         return;
       }
 
@@ -1322,12 +1604,9 @@
       const found = res.text.match(/^\/\/\s*@version\s+(\S+)/m);
       if (!found) return;
 
-      state.latestVersion = found[1];
+      setState({ latestVersion: found[1] });
       await storageSet(UPDATE_KEY, JSON.stringify({ version: found[1], checkedAt: Date.now() }));
-      if (updateAvailable()) {
-        log(`update available: ${VERSION} -> ${state.latestVersion}`);
-        renderPanel();
-      }
+      if (updateAvailable()) log(`update available: ${VERSION} -> ${state.latestVersion}`);
     } catch (e) {
       // Offline, rate-limited, blocked -- never let this affect anything.
       warn('update check skipped:', e.message);
@@ -1390,6 +1669,7 @@
       if (!els.panel.hidden && !clickedInside) closePanel();
     });
 
+    onStateChange(renderPanel);
     renderPanel();
   }
 
@@ -1398,7 +1678,6 @@
   function closePanel() { els.panel.hidden = true; }
 
   function renderPanel() {
-    if (!els.panel) return;
     const rec = state.record;
 
     els.launcher.classList.toggle('steamowned-launcher--connected', !!rec);
@@ -1460,10 +1739,15 @@
 
   async function setDisplayMode(mode) {
     if (state.settings.ownedDisplay === mode) return;
-    state.settings.ownedDisplay = mode;
+    setState({ settings: { ...state.settings, ownedDisplay: mode } });
     await saveSettings();
     rescanAll();      // reapplies badges and treatments from scratch
-    renderPanel();
+  }
+
+  /** You may have closed the panel while waiting, so a failure opens it again. */
+  async function refreshFromPanel() {
+    await refresh();
+    if (state.error) openPanel();
   }
 
   function connectView() {
@@ -1481,7 +1765,7 @@
     const connect = h('button', {
       class: 'steamowned-btn steamowned-btn--primary', type: 'button',
       text: state.syncing ? 'Connecting…' : 'Connect Steam',
-      onclick: () => refresh({ interactive: true }),
+      onclick: refreshFromPanel,
     });
     if (state.syncing) connect.disabled = true;
 
@@ -1518,7 +1802,7 @@
     const refreshBtn = h('button', {
       class: 'steamowned-btn', type: 'button',
       text: state.syncing ? 'Refreshing…' : 'Refresh library',
-      onclick: () => refresh({ interactive: true }),
+      onclick: refreshFromPanel,
     });
     if (state.syncing) refreshBtn.disabled = true;
 
@@ -1622,290 +1906,6 @@
 
     return wrap;
   }
-
-  function pick(root, selectors) {
-    for (const sel of selectors) {
-      const el = root.querySelector(sel);
-      if (el) return el;
-    }
-    return null;
-  }
-
-  function extractAppId(el) {
-    const read = (node) => {
-      if (!node || !node.getAttribute) return null;
-      const v = node.getAttribute('data-steam-appid') || node.getAttribute('data-appid');
-      return v && /^\d+$/.test(v) ? Number(v) : null;
-    };
-    const own = read(el);
-    if (own) return own;
-
-    const nested = el.querySelector?.('[data-steam-appid],[data-appid]');
-    if (nested) {
-      const v = read(nested);
-      if (v) return v;
-    }
-    const link = el.querySelector?.('a[href*="steampowered.com/app/"]');
-    if (link) {
-      const m = link.getAttribute('href').match(/\/app\/(\d+)/);
-      if (m) return Number(m[1]);
-    }
-    return null;
-  }
-
-  /**
-   * Counts what is on the page right now, rather than accumulating.
-   *
-   * Humble rebuilds its cards on resize, so an accumulating total counted the
-   * same games again every time the layout changed -- the panel doubled while
-   * the badges stayed put. Reading the DOM cannot drift.
-   */
-  function refreshStats() {
-    state.stats = {
-      seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
-      owned: document.querySelectorAll('.steamowned-badge').length,
-      hidden: document.querySelectorAll('.steamowned-hide').length,
-    };
-  }
-
-  function scan() {
-    if (!state.index) return;
-    let fresh = 0;
-
-    for (const adapter of ADAPTERS) {
-      for (const cardSel of adapter.cards) {
-        document.querySelectorAll(cardSel).forEach(card => {
-          // Humble re-renders cards in place, which can wipe a badge without
-          // replacing the card element. Re-do the ones that lost theirs.
-          const done = card.dataset.steamowned === '1';
-          const lostBadge = card.dataset.steamownedBadged === '1' && !card.querySelector('.steamowned-badge');
-          if (done && !lostBadge) return;
-
-          const titleEl = pick(card, adapter.titles);
-          const title = titleEl && titleEl.textContent.trim();
-          if (!title) return;
-
-          card.dataset.steamowned = '1';
-
-          // Not a product (genre/publisher/promo tile) -- never badge it.
-          if (!isProductCard(card)) return;
-
-          card.dataset.steamownedProduct = '1';
-          if (!done) fresh++;
-
-          const match = matchProduct(state.index, title, extractAppId(card));
-          if (match) {
-            badgeCard(card, adapter, match);
-            card.dataset.steamownedBadged = '1';
-          }
-        });
-      }
-    }
-
-    scanProductPage();
-
-    const before = `${state.stats.owned}/${state.stats.seen}`;
-    refreshStats();
-    const after = `${state.stats.owned}/${state.stats.seen}`;
-
-    if (fresh) log(`scanned ${fresh} new item(s); ${after} owned on this page`);
-    if (fresh || before !== after) renderPanel();
-  }
-
-  /** Single-product store pages get one badge next to the title. */
-  function scanProductPage() {
-    if (!PRODUCT_PATH.test(location.pathname)) return;
-
-    const heading = document.querySelector('.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2');
-    if (!heading || heading.dataset.steamowned) return;
-
-    const title = heading.textContent.trim();
-    if (!title) return;
-    heading.dataset.steamowned = '1';
-    heading.dataset.steamownedProduct = '1';
-
-    const match = matchProduct(state.index, title, extractAppId(document.body));
-    if (!match) return;
-
-    const badge = makeBadge(match, 'inline');
-    heading.insertAdjacentElement('afterend', badge);
-  }
-
-  /**
-   * Removes every mark this script has put on the page: badges, the data-
-   * attributes that stop cards being re-processed, and the display treatments.
-   * Shared so the two callers cannot drift -- they already had to be kept in
-   * step by hand every time a new marker was added.
-   */
-  function clearPageMarks() {
-    document.querySelectorAll('.steamowned-badge').forEach(el => el.remove());
-    document.querySelectorAll('[data-steamowned]').forEach(el => {
-      delete el.dataset.steamowned;
-      delete el.dataset.steamownedBadged;
-      delete el.dataset.steamownedProduct;
-    });
-    document.querySelectorAll('.steamowned-match').forEach(el => {
-      el.classList.remove('steamowned-match', 'steamowned-dim', 'steamowned-hide');
-    });
-    state.stats = { seen: 0, owned: 0, hidden: 0 };
-  }
-
-  function rescanAll() {
-    clearPageMarks();
-    scan();
-  }
-
-  let scanTimer = null;
-  function scheduleScan() {
-    clearTimeout(scanTimer);
-    scanTimer = setTimeout(scan, SCAN_DEBOUNCE);
-  }
-
-  function startObserver() {
-    new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
-
-    // Humble is a SPA. On navigation, clear everything and start over - React
-    // reuses nodes, so a stale badge can otherwise outlive the product it named.
-    let lastPath = location.pathname;
-    setInterval(() => {
-      if (location.pathname === lastPath) return;
-      lastPath = location.pathname;
-      rescanAll();
-    }, 700);
-  }
-
-  async function refresh({ interactive = false, silent = false } = {}) {
-    if (state.syncing) return;
-    state.syncing = true;
-    state.error = null;
-    if (interactive) openPanel(); else renderPanel();
-
-    try {
-      const rec = await syncLibrary();
-      state.record = rec;
-      state.index = buildIndex(rec);
-      rescanAll();
-    } catch (err) {
-      if (err instanceof NotSignedInError) {
-        state.error = {
-          title: 'You are not signed in to Steam. ',
-          detail: 'Open Steam in another tab, sign in, then try again.',
-          signIn: true,
-        };
-      } else {
-        state.error = { title: 'Could not reach Steam. ', detail: err.message, report: true };
-      }
-      if (!silent) warn('sync failed:', err);
-    } finally {
-      state.syncing = false;
-      renderPanel();
-      if (state.error && interactive) openPanel();
-    }
-  }
-
-  async function disconnectLibrary() {
-    await storageDel(STORE_KEY);
-    state.record = null;
-    state.index = null;
-    state.error = null;
-    clearPageMarks();
-    renderPanel();
-  }
-
-  const api = {
-    version: VERSION,
-    get record() { return state.record; },
-    sync: () => refresh({ interactive: false }),
-    rescan: rescanAll,
-    reset: disconnectLibrary,
-    normalize,
-    match: (title, appid) => state.index ? matchProduct(state.index, title, appid) : null,
-    /** Raw request probe; logs everything the manager returns. */
-    async debugFetch(url = URL_GAMES_XML) {
-      const r = await probeRequest(url);
-      console.log(LOG, r.kind, r);
-      return r;
-    },
-
-    /** Tests both Steam hosts and prints a verdict. */
-    debugAll: () => runConnectionTest(),
-
-    /** Reports every badge in the page: where it is, and whether it renders. */
-    badges() {
-      const rows = Array.from(document.querySelectorAll('.steamowned-badge')).map(el => {
-        const rect = el.getBoundingClientRect();
-        const cs = getComputedStyle(el);
-        const host = el.parentElement;
-        return {
-          label: el.textContent.trim().slice(0, 24),
-          host: host ? host.tagName.toLowerCase() + (host.className ? '.' + String(host.className).split(/\s+/)[0] : '') : '(detached)',
-          hostVoid: host ? VOID_TAGS.test(host.tagName) : null,
-          w: Math.round(rect.width),
-          h: Math.round(rect.height),
-          visible: rect.width > 0 && rect.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none',
-          position: cs.position,
-          zIndex: cs.zIndex,
-          hostOverflow: host ? getComputedStyle(host).overflow : null,
-        };
-      });
-      console.table(rows);
-      const shown = rows.filter(r => r.visible).length;
-      console.log(LOG, `${rows.length} badge(s) in the DOM, ${shown} actually rendering`);
-      return rows;
-    },
-
-    diagnose() {
-      const rows = [];
-      for (const adapter of ADAPTERS) {
-        for (const sel of adapter.cards) {
-          const nodes = document.querySelectorAll(sel);
-          if (!nodes.length) { rows.push({ adapter: adapter.name, selector: sel, cards: 0, titled: 0, sample: '' }); continue; }
-          let titled = 0, products = 0, sample = '';
-          nodes.forEach(n => {
-            const t = pick(n, adapter.titles);
-            if (t && t.textContent.trim()) {
-              titled++;
-              if (isProductCard(n)) products++;
-              if (!sample) sample = t.textContent.trim();
-            }
-          });
-          rows.push({ adapter: adapter.name, selector: sel, cards: nodes.length, titled, products, sample });
-        }
-      }
-      console.table(rows);
-      console.log(LOG, 'library:', state.record ? state.record.games.length + ' games' : 'not connected',
-        '| badged on this page:', state.stats.owned, '/', state.stats.seen);
-      return rows;
-    },
-    unmatched() {
-      if (!state.index) return [];
-      const rows = [];
-      const seen = new Set();
-
-      for (const adapter of ADAPTERS) {
-        for (const sel of adapter.cards) {
-          document.querySelectorAll(sel).forEach(card => {
-            const titleEl = pick(card, adapter.titles);
-            const title = titleEl && titleEl.textContent.trim();
-            if (!title || seen.has(title)) return;
-            if (!isProductCard(card)) return; // tiles are excluded by design
-            if (matchProduct(state.index, title, extractAppId(card))) return;
-
-            seen.add(title);
-            rows.push({
-              title,
-              normalized: normalize(title),
-              deEditioned: stripEditions(normalize(title)),
-              href: cardHref(card).slice(0, 60),
-            });
-          });
-        }
-      }
-      console.table(rows);
-      console.log(LOG, rows.length, 'distinct unmatched product(s)');
-      return rows;
-    },
-  };
 
   var CSS = `
 /* Top-right: Humble draws its own diagonal "EARLY ACCESS" / "NEW" ribbon across
@@ -2058,13 +2058,10 @@
   async function init() {
     addStyle(CSS);
 
-    state.settings = await loadSettings();
+    setState({ settings: await loadSettings() });
 
     const rec = await loadRecord();
-    if (rec) {
-      state.record = rec;
-      state.index = buildIndex(rec);
-    }
+    if (rec) setState({ record: rec, index: buildIndex(rec) });
 
     mountUI();
     startObserver();

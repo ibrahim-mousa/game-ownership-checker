@@ -149,7 +149,7 @@ src/
   header.txt              name, version, permissions
   main.js                 start-up
   config.js               addresses, storage keys, timings
-  state.js                shared state
+  state.js                shared state; changing it redraws the panel
   settings.js             Normal / Dimmed / Hidden
   actions.js              refresh, disconnect
   browser.js              storage and web requests, through the userscript manager
@@ -172,6 +172,9 @@ src/
     panel.js              the panel
     styles.css            all styles
 ```
+
+When something changes, call `setState()` and the panel redraws itself, so no
+other file needs to know about the panel. The build fails if imports form a loop.
 
 ### Adding an alias
 

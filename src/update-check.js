@@ -5,8 +5,7 @@
 
 import { request, storageGet, storageSet } from './browser.js';
 import { log, UPDATE_EVERY, UPDATE_KEY, URL_SCRIPT, VERSION, warn } from './config.js';
-import { state } from './state.js';
-import { renderPanel } from './ui/panel.js';
+import { setState, state } from './state.js';
 
 /** -1 if a < b, 0 if equal, 1 if a > b. Numeric segments only. */
 function compareVersions(a, b) {
@@ -28,7 +27,7 @@ export async function checkForUpdate() {
   try {
     const cached = JSON.parse((await storageGet(UPDATE_KEY)) || 'null');
     if (cached && Date.now() - cached.checkedAt < UPDATE_EVERY) {
-      state.latestVersion = cached.version;
+      setState({ latestVersion: cached.version });
       return;
     }
 
@@ -36,12 +35,9 @@ export async function checkForUpdate() {
     const found = res.text.match(/^\/\/\s*@version\s+(\S+)/m);
     if (!found) return;
 
-    state.latestVersion = found[1];
+    setState({ latestVersion: found[1] });
     await storageSet(UPDATE_KEY, JSON.stringify({ version: found[1], checkedAt: Date.now() }));
-    if (updateAvailable()) {
-      log(`update available: ${VERSION} -> ${state.latestVersion}`);
-      renderPanel();
-    }
+    if (updateAvailable()) log(`update available: ${VERSION} -> ${state.latestVersion}`);
   } catch (e) {
     // Offline, rate-limited, blocked -- never let this affect anything.
     warn('update check skipped:', e.message);

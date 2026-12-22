@@ -3,7 +3,7 @@ import { URL_LOGIN, URL_SCRIPT, VERSION } from '../config.js';
 import { steamIcon } from '../page/badge.js';
 import { rescanAll } from '../page/scan.js';
 import { DISPLAY_MODES, saveSettings } from '../settings.js';
-import { state } from '../state.js';
+import { onStateChange, setState, state } from '../state.js';
 import { issueUrl, reportBody, runConnectionTest } from '../steam/connection-test.js';
 import { updateAvailable } from '../update-check.js';
 
@@ -63,15 +63,15 @@ export function mountUI() {
     if (!els.panel.hidden && !clickedInside) closePanel();
   });
 
+  onStateChange(renderPanel);
   renderPanel();
 }
 
 function togglePanel() { els.panel.hidden ? openPanel() : closePanel(); }
-export function openPanel()  { els.panel.hidden = false; renderPanel(); }
+function openPanel()  { els.panel.hidden = false; renderPanel(); }
 function closePanel() { els.panel.hidden = true; }
 
-export function renderPanel() {
-  if (!els.panel) return;
+function renderPanel() {
   const rec = state.record;
 
   els.launcher.classList.toggle('steamowned-launcher--connected', !!rec);
@@ -133,10 +133,15 @@ function displayControl() {
 
 async function setDisplayMode(mode) {
   if (state.settings.ownedDisplay === mode) return;
-  state.settings.ownedDisplay = mode;
+  setState({ settings: { ...state.settings, ownedDisplay: mode } });
   await saveSettings();
   rescanAll();      // reapplies badges and treatments from scratch
-  renderPanel();
+}
+
+/** You may have closed the panel while waiting, so a failure opens it again. */
+async function refreshFromPanel() {
+  await refresh();
+  if (state.error) openPanel();
 }
 
 function connectView() {
@@ -154,7 +159,7 @@ function connectView() {
   const connect = h('button', {
     class: 'steamowned-btn steamowned-btn--primary', type: 'button',
     text: state.syncing ? 'Connecting…' : 'Connect Steam',
-    onclick: () => refresh({ interactive: true }),
+    onclick: refreshFromPanel,
   });
   if (state.syncing) connect.disabled = true;
 
@@ -191,7 +196,7 @@ function connectedView(rec) {
   const refreshBtn = h('button', {
     class: 'steamowned-btn', type: 'button',
     text: state.syncing ? 'Refreshing…' : 'Refresh library',
-    onclick: () => refresh({ interactive: true }),
+    onclick: refreshFromPanel,
   });
   if (state.syncing) refreshBtn.disabled = true;
 

@@ -5,7 +5,7 @@ import { api } from './console.js';
 import { buildIndex } from './matching/match.js';
 import { scan, startObserver } from './page/scan.js';
 import { loadSettings } from './settings.js';
-import { state } from './state.js';
+import { setState } from './state.js';
 import { loadRecord } from './steam/library.js';
 import { mountUI } from './ui/panel.js';
 import CSS from './ui/styles.css';
@@ -14,13 +14,10 @@ import { checkForUpdate } from './update-check.js';
 async function init() {
   addStyle(CSS);
 
-  state.settings = await loadSettings();
+  setState({ settings: await loadSettings() });
 
   const rec = await loadRecord();
-  if (rec) {
-    state.record = rec;
-    state.index = buildIndex(rec);
-  }
+  if (rec) setState({ record: rec, index: buildIndex(rec) });
 
   mountUI();
   startObserver();
