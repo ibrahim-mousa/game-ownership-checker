@@ -110,6 +110,7 @@ for (const [title, want, why] of CASES) {
     ['WUCHANG: Fallen Feathers Deluxe Edition',          'subtitle plus edition'],
     ['Dying Light 2: Stay Human Digital Extras Edition', 'two qualifiers, colon subtitle'],
     ['Dying Light Essentials Edition',                   'single qualifier'],
+    ['WUCHANG: Fallen Feathers - Digital Deluxe',        'Fanatical leaves out the word "Edition"'],
   ];
   for (const [title, why] of EDITIONS) {
     const match = M.matchProduct(owned, title, null);
@@ -121,6 +122,7 @@ for (const [title, want, why] of CASES) {
   for (const [title, why] of [
     ['Persona 5 Royal', 'Royal is the game name, not an edition'],
     ['Portal Reloaded', 'Reloaded is the game name, not an edition'],
+    ['Portal - Digital Deluxe Upgrade', 'an upgrade is DLC, not the game'],
   ]) {
     check(`-      ${title}`, !M.matchProduct(decoys, title, null), why);
   }
@@ -249,7 +251,8 @@ for (const [title, want, why] of CASES) {
 {
   const owned = M.buildIndex({
     ownedAppIds: [945360, 386940, 1250410, 319630, 292030, 38400, 38410, 38420, 20900,
-                  15100, 409710, 409720, 379720, 65540, 566050],
+                  15100, 409710, 409720, 379720, 65540, 566050,
+                  1030840, 304240, 883710, 22330, 900883],
     games: [],
   });
 
@@ -269,6 +272,11 @@ for (const [title, want, why] of CASES) {
     ['DOOM (2016)',                                              'Steam leaves out the year'],
     ['Gothic',                                                   'Steam calls it "Gothic 1 Classic"'],
     ['Zeus + Poseidon (Acropolis)',                              'GOG adds the name of the expansion pack'],
+    ['Mafia I Definitive Edition',                               'Steam leaves out the number'],
+    ['Resident Evil HD REMASTER',                                'Steam calls it "Resident Evil"'],
+    ['RESIDENT EVIL 2 / BIOHAZARD RE:2',                         'Steam leaves out the Japanese name'],
+    ['The Elder Scrolls IV: Oblivion® Game of the Year Edition', 'Steam adds "(2009)"'],
+    ['The Elder Scrolls IV: Oblivion® Game of the Year Edition Deluxe', 'Steam adds "(2009)"'],
   ]) {
     const match = M.matchProduct(owned, title, null);
     check(`alias  ${title}`, Boolean(match) && match.tier === 'alias', why);

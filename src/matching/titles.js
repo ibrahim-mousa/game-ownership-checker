@@ -19,14 +19,14 @@ const EDITION_ADJ =
  * leaves "borderlands 4 super", which matches nothing.
  *
  * A bare adjective is only stripped when it is unambiguous ("GOTY",
- * "Remastered"). Requiring the word "Edition" otherwise is what stops
- * "Persona 5 Royal" collapsing to "Persona 5" and "Portal Reloaded" to
- * "Portal" -- those are game names, not editions.
+ * "Remastered", "Digital Deluxe"). Requiring the word "Edition" otherwise is
+ * what stops "Persona 5 Royal" collapsing to "Persona 5" and "Portal
+ * Reloaded" to "Portal" -- those are game names, not editions.
  */
 const EDITION_TAIL = new RegExp(
   '\\s+(?:the\\s+)?(?:' +
     '(?:' + EDITION_ADJ + '\\s+)*' + EDITION_ADJ + '\\s+(?:edition|cut|version|pack|bundle)' +
-    '|goty|game of the year|remastered|remaster|redux' +
+    '|goty|game of the year|remastered|remaster|redux|digital deluxe' +
   ')$'
 );
 

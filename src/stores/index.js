@@ -1,8 +1,9 @@
+import { fanatical } from './fanatical.js';
 import { gog } from './gog.js';
 import { humble } from './humble.js';
 
 // One entry per store. A new one also needs its @match line in header.txt.
-const STORES = [humble, gog];
+const STORES = [humble, gog, fanatical];
 
 /** The store you are browsing. */
 export const store = STORES.find(s => s.host === location.hostname);
@@ -11,7 +12,7 @@ export const store = STORES.find(s => s.host === location.hostname);
 export function cardTitle(card, adapter) {
   for (const sel of adapter.titles) {
     const el = card.querySelector(sel);
-    if (el) return (adapter.readTitle ? adapter.readTitle(el) : el.textContent).trim();
+    if (el) return (adapter.readTitle ? adapter.readTitle(el, card) : el.textContent).trim();
   }
   return '';
 }

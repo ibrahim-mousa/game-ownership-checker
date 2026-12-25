@@ -46,6 +46,9 @@ const el = (tag, attrs, ...children) => {
   return node;
 };
 
+/** The outermost element around a node. */
+const pageTop = node => node.parent ? pageTop(node.parent) : node;
+
 /** Puts elements on the page, and makes the page searchable. */
 const fillPage = nodes => {
   const { document } = global;
@@ -330,6 +333,113 @@ const fillPage = nodes => {
   global.location.pathname = '/en/game/disco_elysium';
   M.scan();
   check('GOG badges the title of a game page', Boolean(after) && after.className.includes('steamowned-badge'));
+}
+
+// --- Fanatical's real markup --------------------------------------------------
+//
+// Copied from the live site in December 2026.
+{
+  installGlobals({ hostname: 'www.fanatical.com' });
+  const M = loadUserscript(EXPORTS);
+
+  for (const [href, want, why] of [
+    ['/en/game/elden-ring',                          true,  'game page'],
+    ['/zh-hans/game/elden-ring',                     true,  'game page in Chinese'],
+    ['https://www.fanatical.com/en/game/elden-ring', true,  'game page with the full address'],
+    ['/en/dlc/elden-ring-shadow-of-the-erdtree',     true,  'DLC page'],
+    ['/en/bundle/premier-mystery-bundle',            false, 'bundle'],
+    ['/en/pick-and-mix/killer-bundle',               false, 'build your own bundle'],
+    ['/en/book/the-witcher-omnibus',                 false, 'book'],
+    ['/en/publishers/sega',                          false, 'publisher sale'],
+    ['/en/all-games',                                false, 'the catalogue'],
+  ]) {
+    check(`Fanatical card ${want ? 'kept  ' : 'reject'} ${href}`, M.isProductCard(el('a', { href })) === want, why);
+  }
+
+  const link = (href, ...inner) => el('a', { class: 'faux-block-link__overlay-link', href }, ...inner);
+  const cover = name => el('div', { class: 'responsive-image-island product-cover-container' }, el('img', { alt: `Product cover for ${name}` }));
+  const steam = () => el('div', { class: 'drm-container drm-container-steam' }, el('img', { alt: 'steam logo' }));
+  const slide = card => { el('section', { class: 'SiteSlider' }, el('div', { class: 'SiteSlider__slide' }, card)); return card; };
+
+  const hit = (href, name) => el('div', { class: 'HitCard HitCard--popup' },
+    el('div', { class: 'HitCard__main' }, cover(name), el('a', { class: 'HitCard__main__cover', href })), steam());
+  const featured = (href, name) => el('article', { class: 'CarouselCard' }, link(href),
+    el('div', { class: 'CarouselCard__coverContainer' }, el('div', { class: 'CarouselCard__coverContainer__overlay' }, name)));
+  const review = (cls, name) => el('div', { class: cls },
+    link('/en/game/x', el('div', { class: 'cover-container' })), el('h2', { class: 'name-container' }, name));
+  const inBundle = (cls, name, ...logo) => el('article', { class: cls },
+    el('div', { class: 'cover-container' }, el('h3', { class: 'card-product-name' }, name)), ...logo);
+  const row = (cls, titleClass, pictureClass, name) => el('article', { class: cls },
+    el('div', { class: pictureClass }), link('/en/game/x', el('div', { class: titleClass }, name)), steam());
+  const popup = name => el('div', { class: 'HitCardPopup' }, el('a', { class: 'HitCardPopup__title', href: '/en/game/x' }, name));
+
+  const inGrid = hit('/en/game/elden-ring', 'ELDEN RING');
+  const inSlider = slide(hit('/en/game/stray', 'Stray'));
+  const related = row('related-product-card', 'name-container', 'card-cover', 'Terraria');
+  const CARDS = [
+    [true,  'badges a card in a list',                    inGrid],
+    [true,  'badges a card in a slider',                  inSlider],
+    [true,  'badges a big panel',                         slide(featured('/en/game/stray', 'Stray'))],
+    [true,  'badges a recommendation',                    review('fan-favourite-card w-100', 'Hades')],
+    [true,  'badges a recommendation in a slider',        slide(review('fan-favourite-card-3-panel w-100', 'Hades'))],
+    [true,  'badges a related game',                      related],
+    [true,  'badges a wishlist item',                     row('wishlist-card', 'item-name', 'image-container', 'Hades')],
+    [true,  'badges a best game of the year',             row('ts-item', 'ts-title', 'product-cover-container', 'Hades')],
+    [true,  'and in a narrow window',                     row('product-list-card', 'list-card-name', 'product-cover-container', 'Hades')],
+    [true,  'badges a game you can pick for a bundle',    inBundle('PickAndMixCard', 'Terraria', steam())],
+    [true,  'and in the list of recommended ones',        row('PickAndMixListCard', 'PickAndMixListCard__name', 'PickAndMixListCard__cover', 'Terraria')],
+    [true,  'badges a game in a bundle',                  inBundle('bundle-game-card', 'Terraria', steam())],
+    [false, 'ignores a course with the name of a game',   inBundle('PickAndMixCard PickAndMixCard--bundleProduct', 'Car Mechanic Simulator')],
+    [false, 'ignores a comic with the name of a game',    inBundle('bundle-product-card', 'The Witcher')],
+    [false, 'ignores a book with the name of a game',     hit('/en/book/the-witcher', 'The Witcher')],
+    [false, 'ignores a sale',                             slide(featured('/en/publishers/sega', 'SEGA Deals'))],
+    [false, 'ignores a game you do not own',              hit('/en/game/noita', 'Noita')],
+  ];
+  const library = ['ELDEN RING', 'Stray', 'Hades', 'Terraria', 'Car Mechanic Simulator', 'The Witcher', 'SEGA Deals', 'Borderlands 4'];
+  M.state.index = M.buildIndex({ games: library.map((name, i) => [i + 1, name]) });
+  M.state.settings.ownedDisplay = 'hidden';
+  const treatment = node => { const added = []; node.classList.add = name => added.push(name); return added; };
+  const [gridTreatment, sliderTreatment] = [inGrid, inSlider].map(treatment);
+  fillPage(CARDS.map(([, , card]) => pageTop(card)));
+
+  M.scan();
+  for (const [want, name, card] of CARDS) {
+    check(`Fanatical ${name}`, Boolean(card.querySelector('.steamowned-badge')) === want);
+  }
+  const count = () => `${M.state.stats.owned}/${M.state.stats.seen}`;
+  check('Fanatical only games are counted', count() === '12/13', count());
+  check('Fanatical badges a related game on the card, its picture is not always shown',
+    related.children.some(c => c.className.includes('steamowned-badge')));
+  check('Fanatical hides a card in a list', gridTreatment.includes('steamowned-hide'), gridTreatment.join());
+  check('Fanatical dims a card in a slider instead, the next ones do not move up',
+    sliderTreatment.includes('steamowned-dim') && !sliderTreatment.includes('steamowned-hide'), sliderTreatment.join());
+
+  const opened = popup('Stray');
+  const popupTreatment = treatment(opened);
+  document.body.appendChild(opened);
+  M.scan();
+  check('Fanatical badges the popup over a card', Boolean(opened.querySelector('.steamowned-badge')));
+  check('and does not count that game twice', count() === '12/13', count());
+  check('and does not hide the popup of a card that is only dimmed',
+    popupTreatment.includes('steamowned-dim') && !popupTreatment.includes('steamowned-hide'), popupTreatment.join());
+
+  // [title, end of the path above it, label]
+  for (const [title, crumb, want] of [
+    ['ELDEN RING', 'ELDEN RING', 'Owned on Steam'],
+    ['Stray - Steam Game', 'Stray', 'Owned on Steam'],
+    ['Stray - Паровая игра', 'Stray', 'Owned on Steam'],
+    ['Borderlands 4 Super Deluxe Edition', 'Super Deluxe Edition', 'Base game owned'],
+    ['Stray - Steam Game', null, undefined], // without the path a missing badge, not a wrong one
+  ]) {
+    document.body.textContent = '';
+    const heading = el('h1', { class: 'product-name' }, title);
+    let after;
+    heading.insertAdjacentElement = (_where, node) => { after = node; };
+    fillPage([...(crumb ? [el('li', { class: 'active breadcrumb-item' }, crumb)] : []), heading]);
+    global.location.pathname = '/en/game/x';
+    M.scan();
+    check(`Fanatical title "${title}", path "${crumb}": ${want || 'no badge'}`, after?.textContent.trim() === want, after?.textContent);
+  }
 }
 
 // --- Nothing may touch the page before React has taken it over ----------------

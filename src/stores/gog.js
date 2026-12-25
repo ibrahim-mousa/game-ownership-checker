@@ -16,6 +16,9 @@ export const gog = {
 
   heading: '.productcard-basics__title',
 
+  // The carousel would keep turning to the empty slide.
+  neverHideIn: '.big-spot-v2',
+
   adapters: [
     {
       name: 'tile',                 // home page, catalogue, search, sales, and the lists on a game's page
@@ -35,7 +38,6 @@ export const gog = {
       cards:  ['.big-spot-v2'],
       titles: ['.big-spot-v2__title'],
       anchor: [],
-      neverHide: true,              // the carousel would keep turning to the empty slide
     },
     {
       name: 'ranking',              // "Top wishlisted" on the home page: the name is only in the picture's alt text

@@ -32,6 +32,10 @@ function mkNode(tag) {
     },
     querySelector() { return null; },
     querySelectorAll() { return []; },
+    closest(selector) {
+      for (let n = this; n; n = n.parent) if (selector.split(',').some(s => matchesStep(n, s.trim()))) return n;
+      return null;
+    },
     contains(other) { for (let n = other; n; n = n.parent) if (n === this) return true; return false; },
 
     get textContent() { return (this._text ?? '') + this.children.map(c => c.textContent).join(' '); },

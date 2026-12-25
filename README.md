@@ -1,8 +1,8 @@
 # Owned on Steam
 
 A userscript that tells you which games you already own on Steam while you
-browse Humble Bundle or GOG — before you buy one twice. It can also save your
-Humble library, keys and expiry dates included, as a spreadsheet.
+browse Humble Bundle, GOG or Fanatical — before you buy one twice. It can also
+save your Humble library, keys and expiry dates included, as a spreadsheet.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
@@ -21,9 +21,11 @@ Humble library, keys and expiry dates included, as a spreadsheet.
 2. [**Install the script**](https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js)
    — your manager will offer to install it and keep it updated.
 3. Make sure you are **signed in to Steam** in the same browser.
-4. Open [humblebundle.com/store](https://www.humblebundle.com/store) or
-   [gog.com](https://www.gog.com/en/games) and click **Connect Steam** in the
-   bottom-right corner. Connecting once covers both stores.
+4. Open [humblebundle.com/store](https://www.humblebundle.com/store),
+   [gog.com](https://www.gog.com/en/games) or
+   [fanatical.com](https://www.fanatical.com/en/all-games) and click
+   **Connect Steam** in the bottom-right corner. Connecting once covers all three
+   stores.
 
 <img src="screenshot-2.png" alt="The Steam library panel, showing games found and last sync time" width="360">
 
@@ -43,8 +45,9 @@ The panel offers one setting with three states:
 Inferred matches (*Base game owned*) are dimmed instead, because hiding one
 would silently remove a game you may not actually own, leaving nothing on the
 page to notice the mistake. A wrong badge is visible and correctable; a wrongly
-hidden card is neither. The rotating banners on GOG's home page are dimmed too:
-the carousel would keep turning to an empty space.
+hidden card is neither. Hiding would also leave empty spaces in the rotating
+banners on GOG's home page and in the sliders on Fanatical, so owned games are
+dimmed there too.
 
 ### Download your Humble library
 
@@ -126,7 +129,7 @@ heuristic. A missing badge is a much better failure than a wrong one.
 Normalising strips `™ ® © ℠`, accents, apostrophes and punctuation, expands `&`,
 converts multi-letter roman numerals (`VI` → `6`), ignores spacing differences
 (Steam's `HunterX` is Humble's `Hunter X`), and removes trailing edition names. A bare qualifier is only stripped when unambiguous (`GOTY`,
-`Remastered`); otherwise the word *Edition* must actually be present — which is
+`Remastered`, `Digital Deluxe`); otherwise the word *Edition* must actually be present — which is
 what stops `Persona 5 Royal` collapsing to `Persona 5`, and `Portal Reloaded`
 to `Portal`.
 
@@ -210,6 +213,7 @@ src/
     humble.js             Humble's selectors: start here for a broken page
     humble-library.js     asks Humble for the list on its library page
     gog.js                GOG's selectors: the same
+    fanatical.js          Fanatical's selectors: the same
   page/
     scan.js               walks the page, again whenever it changes
     badge.js              builds and places the badge
@@ -247,11 +251,10 @@ Please include a comment saying why the entry is needed, and add a case to
 
 ### Fixing a broken page
 
-Stores change their markup regularly. Every DOM hook lives in the store's own file,
-[`src/stores/humble.js`](src/stores/humble.js) or [`src/stores/gog.js`](src/stores/gog.js),
-as an ordered list of candidate selectors, so fixing a page usually means adding one
-selector. Run `steamowned.diagnose()` to see which selectors match on the page you are
-looking at.
+Stores change their markup regularly. Every DOM hook lives in the store's own file in
+[`src/stores/`](src/stores), as an ordered list of candidate selectors, so fixing a page
+usually means adding one selector. Run `steamowned.diagnose()` to see which selectors
+match on the page you are looking at.
 
 The library download has no selectors: it copies the request Humble's page sends for
 its list and repeats that with other numbers in it. If Humble changes that request or
@@ -346,7 +349,8 @@ the console — the panel button always is.
       file rather than a fork. One script covers every store: userscript storage
       is per-script, so separate scripts would mean syncing and storing your
       library once per store.
-- [ ] **Phase 3 — Fanatical and Green Man Gaming.**
+- [x] **Phase 3 — Fanatical.**
+- [ ] **Phase 4 — Green Man Gaming.**
 - [ ] **Later** — resolving store titles to appids via Steam's keyless
       `storesearch` endpoint, which would make every match certain and retire
       most of `ALIASES`. Smarter caching. An optional API key for checking an

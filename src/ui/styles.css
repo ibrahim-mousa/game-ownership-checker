@@ -20,14 +20,26 @@
 [data-testid="product-row-image"] .steamowned-badge__icon{display:none}
 /* GOG's own labels ("GOOD OLD GAME") reach into the top of the picture. */
 .product-tile .steamowned-badge{top:auto; bottom:8px}
-/* Its list rows have an 80px picture: the label only fits on two lines. */
-.product-tile--list .steamowned-badge{
+/* On a game's page the genres come right after the title. */
+.productcard-basics .steamowned-badge{margin:0 0 10px}
+/* Fanatical's own labels ("Star Deal") are at the top of the picture. Cards without
+   a picture for the badge keep it at the top. The popup over a card also has to cover
+   the badges of the cards next to it: it is on layer 10, and inside a card the site
+   uses up to 5. */
+.brand-fanatical .steamowned-badge{top:auto; bottom:8px; z-index:6}
+.brand-fanatical .steamowned-match > .steamowned-badge{top:8px; bottom:auto}
+/* List rows have a small picture, 80px on GOG and 140px on Fanatical: there the
+   label goes along the bottom, on GOG on two lines. */
+:is(.product-tile--list, .product-list-card, .PickAndMixListCard, .wishlist-card) .steamowned-badge{
   right:0; bottom:0; left:0; padding:3px 0;
   justify-content:center; text-align:center; white-space:normal;
 }
 .product-tile--list .steamowned-badge__icon{display:none}
-/* On a game's page the genres come right after the title. */
-.productcard-basics .steamowned-badge{margin:0 0 10px}
+/* On a game's page the title takes the whole row: this lets the badge sit next to it. */
+.name-banner-container > [data-steamowned]{width:auto !important}
+.name-banner-container > .steamowned-badge{margin:0 auto 0 0}
+/* These cards have a wishlist button in the top-right corner. */
+[class^="fan-favourite-card"] .steamowned-badge{right:auto; left:8px}
 
 /* Card treatments. The badge dims along with the card: opacity and filter on an
    ancestor apply to its whole subtree, and a child cannot be made more opaque

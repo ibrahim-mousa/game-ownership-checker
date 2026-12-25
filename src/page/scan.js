@@ -93,7 +93,7 @@ function scanProductPage() {
   const heading = document.querySelector(store.heading);
   if (!heading || heading.dataset.steamowned) return;
 
-  const title = heading.textContent.trim();
+  const title = (store.readHeading ? store.readHeading(heading) : heading.textContent).trim();
   if (!title) return;
   heading.dataset.steamowned = '1';
   heading.dataset.steamownedProduct = '1';

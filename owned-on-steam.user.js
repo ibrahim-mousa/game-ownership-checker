@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.8.0
+// @version      3.9.0
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -11,6 +11,7 @@
 // @updateURL    https://raw.githubusercontent.com/ibrahim-mousa/game-ownership-checker/master/owned-on-steam.user.js
 // @match        https://www.humblebundle.com/*
 // @match        https://www.gog.com/*
+// @match        https://www.fanatical.com/*
 // @connect      steamcommunity.com
 // @connect      store.steampowered.com
 // @connect      api.steampowered.com
@@ -48,7 +49,7 @@
 (function () {
   'use strict';
 
-  const VERSION       = '3.8.0'; // filled in by the build, from header.txt
+  const VERSION       = '3.9.0'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -252,6 +253,15 @@
     'doom 2016': 379720,                       // "DOOM"
     'gothic': 65540,                           // "Gothic 1 Classic"
     'zeus poseidon acropolis': 566050,         // "Zeus + Poseidon"
+
+    // The same games under another name on Fanatical.
+    'mafia i definitive edition': 1030840,     // "Mafia: Definitive Edition"
+    'resident evil hd remaster': 304240,       // "Resident Evil"
+    'resident evil 2 biohazard re 2': 883710,  // "Resident Evil 2"
+
+    // Steam added the year when the remaster came out: "... Edition (2009)".
+    'the elder scrolls iv oblivion game of the year edition': 22330,
+    'the elder scrolls iv oblivion game of the year edition deluxe': 900883,
   };
 
   // Multi-character romans only. Single letters (I, V, X) are left alone so
@@ -275,14 +285,14 @@
    * leaves "borderlands 4 super", which matches nothing.
    *
    * A bare adjective is only stripped when it is unambiguous ("GOTY",
-   * "Remastered"). Requiring the word "Edition" otherwise is what stops
-   * "Persona 5 Royal" collapsing to "Persona 5" and "Portal Reloaded" to
-   * "Portal" -- those are game names, not editions.
+   * "Remastered", "Digital Deluxe"). Requiring the word "Edition" otherwise is
+   * what stops "Persona 5 Royal" collapsing to "Persona 5" and "Portal
+   * Reloaded" to "Portal" -- those are game names, not editions.
    */
   const EDITION_TAIL = new RegExp(
     '\\s+(?:the\\s+)?(?:' +
       '(?:' + EDITION_ADJ + '\\s+)*' + EDITION_ADJ + '\\s+(?:edition|cut|version|pack|bundle)' +
-      '|goty|game of the year|remastered|remaster|redux' +
+      '|goty|game of the year|remastered|remaster|redux|digital deluxe' +
     ')$'
   );
 
@@ -552,6 +562,86 @@
 
   function onStateChange(listener) { listeners.push(listener); }
 
+  // Fanatical draws its pages in the browser and names its elements after its own
+  // parts, so the class names below say what they are.
+
+  const fanatical = {
+    host: 'www.fanatical.com',
+
+    // /en/game/<slug>. Bundles, books and gift cards have folders of their own.
+    productPath: /^(?:https?:\/\/[^/]+)?\/[a-z-]+\/(?:game|dlc)\/[^/]+\/?$/i,
+
+    heading: 'h1.product-name',
+
+    // Names of up to 7 letters get something added there, in the language you read
+    // the site in: "Stray - Steam Game". The path above the title ends with the plain
+    // name, but for an edition it only says "Super Deluxe Edition".
+    readHeading(heading) {
+      const name = document.querySelector('.breadcrumb-item.active')?.textContent;
+      return heading.textContent.startsWith(`${name} - `) ? name : heading.textContent;
+    },
+
+    // Sliders show a few cards per page, and the next ones don't move up. Those
+    // cards stay, so the popup they open has to stay as well.
+    neverHideIn: '.SiteSlider, .HitCardPopup',
+
+    adapters: [
+      {
+        name: 'grid',                 // lists, search, sales and most carousels: the name is only in the cover's alt text
+        cards:  ['.HitCard'],
+        titles: ['.product-cover-container img[alt]'],
+        anchor: ['.product-cover-container'],
+        // The same in every language.
+        readTitle: img => img.getAttribute('alt').replace(/^Product cover for /, ''),
+      },
+      {
+        name: 'popup',                // opens over a card while you point at it, and covers its badge
+        cards:  ['.HitCardPopup'],
+        titles: ['.HitCardPopup__title'],
+        anchor: [],
+        variant: 'preview',
+      },
+      {
+        name: 'bundle',               // the games inside a bundle, and those you can pick for your own
+        cards:  ['.PickAndMixCard', '.PickAndMixListCard', '.bundle-game-card'],
+        titles: ['.card-product-name', '.PickAndMixListCard__name'],
+        anchor: ['.cover-container', '.PickAndMixListCard__cover'],
+        // Courses can be called the same as a game. They have no platform logo.
+        readTitle: (name, card) => card.querySelector('.drm-container') ? name.textContent : '',
+      },
+      {
+        name: 'featured',             // the big panels on the home and sale pages
+        cards:  ['.CarouselCard'],
+        titles: ['.CarouselCard__coverContainer__overlay'],
+        anchor: ['.CarouselCard__coverContainer'],
+      },
+      {
+        name: 'review',               // "Fanatical Gamers Recommend", and suggestions on other pages
+        cards:  ['.fan-favourite-card', '.fan-favourite-card-3-panel', '.fan-favourite-card-recommendations'],
+        titles: ['.game-name', '.name-container'],
+        anchor: ['.cover-container'],
+      },
+      {
+        name: 'related',              // DLC and related games on a game's page
+        cards:  ['.related-product-card'],
+        titles: ['.name-container'],
+        anchor: [],                   // the picture is not shown in narrow windows
+      },
+      {
+        name: 'wishlist',
+        cards:  ['.wishlist-card'],
+        titles: ['.item-name'],
+        anchor: ['.image-container'],
+      },
+      {
+        name: 'best-of',              // "Best games of 2026", in wide and narrow windows
+        cards:  ['.ts-item', '.product-list-card'],
+        titles: ['.ts-title', '.list-card-name'],
+        anchor: ['.product-cover-container'],
+      },
+    ],
+  };
+
   // GOG has two generations of pages. The home page, catalogue and sales are the
   // newer one and carry selenium-id attributes; a game's own page is the older one
   // and only has class names.
@@ -569,6 +659,9 @@
     productPath: /^(?:https?:\/\/[^/]+)?\/(?:[a-z]{2}\/)?game\/[^/]+\/?$/i,
 
     heading: '.productcard-basics__title',
+
+    // The carousel would keep turning to the empty slide.
+    neverHideIn: '.big-spot-v2',
 
     adapters: [
       {
@@ -589,7 +682,6 @@
         cards:  ['.big-spot-v2'],
         titles: ['.big-spot-v2__title'],
         anchor: [],
-        neverHide: true,              // the carousel would keep turning to the empty slide
       },
       {
         name: 'ranking',              // "Top wishlisted" on the home page: the name is only in the picture's alt text
@@ -649,7 +741,7 @@
   };
 
   // One entry per store. A new one also needs its @match line in header.txt.
-  const STORES = [humble, gog];
+  const STORES = [humble, gog, fanatical];
 
   /** The store you are browsing. */
   const store = STORES.find(s => s.host === location.hostname);
@@ -658,7 +750,7 @@
   function cardTitle(card, adapter) {
     for (const sel of adapter.titles) {
       const el = card.querySelector(sel);
-      if (el) return (adapter.readTitle ? adapter.readTitle(el) : el.textContent).trim();
+      if (el) return (adapter.readTitle ? adapter.readTitle(el, card) : el.textContent).trim();
     }
     return '';
   }
@@ -797,7 +889,7 @@
     host.appendChild(makeBadge(match, adapter.variant));
     card.classList.add('steamowned-match');
 
-    const treatment = displayClassFor(match, adapter.neverHide);
+    const treatment = displayClassFor(match, store.neverHideIn && card.closest(store.neverHideIn));
     if (treatment) card.classList.add(treatment);
   }
 
@@ -890,7 +982,7 @@
     const heading = document.querySelector(store.heading);
     if (!heading || heading.dataset.steamowned) return;
 
-    const title = heading.textContent.trim();
+    const title = (store.readHeading ? store.readHeading(heading) : heading.textContent).trim();
     if (!title) return;
     heading.dataset.steamowned = '1';
     heading.dataset.steamownedProduct = '1';
@@ -2269,14 +2361,26 @@
 [data-testid="product-row-image"] .steamowned-badge__icon{display:none}
 /* GOG's own labels ("GOOD OLD GAME") reach into the top of the picture. */
 .product-tile .steamowned-badge{top:auto; bottom:8px}
-/* Its list rows have an 80px picture: the label only fits on two lines. */
-.product-tile--list .steamowned-badge{
+/* On a game's page the genres come right after the title. */
+.productcard-basics .steamowned-badge{margin:0 0 10px}
+/* Fanatical's own labels ("Star Deal") are at the top of the picture. Cards without
+   a picture for the badge keep it at the top. The popup over a card also has to cover
+   the badges of the cards next to it: it is on layer 10, and inside a card the site
+   uses up to 5. */
+.brand-fanatical .steamowned-badge{top:auto; bottom:8px; z-index:6}
+.brand-fanatical .steamowned-match > .steamowned-badge{top:8px; bottom:auto}
+/* List rows have a small picture, 80px on GOG and 140px on Fanatical: there the
+   label goes along the bottom, on GOG on two lines. */
+:is(.product-tile--list, .product-list-card, .PickAndMixListCard, .wishlist-card) .steamowned-badge{
   right:0; bottom:0; left:0; padding:3px 0;
   justify-content:center; text-align:center; white-space:normal;
 }
 .product-tile--list .steamowned-badge__icon{display:none}
-/* On a game's page the genres come right after the title. */
-.productcard-basics .steamowned-badge{margin:0 0 10px}
+/* On a game's page the title takes the whole row: this lets the badge sit next to it. */
+.name-banner-container > [data-steamowned]{width:auto !important}
+.name-banner-container > .steamowned-badge{margin:0 auto 0 0}
+/* These cards have a wishlist button in the top-right corner. */
+[class^="fan-favourite-card"] .steamowned-badge{right:auto; left:8px}
 
 /* Card treatments. The badge dims along with the card: opacity and filter on an
    ancestor apply to its whole subtree, and a child cannot be made more opaque

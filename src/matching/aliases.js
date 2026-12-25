@@ -44,4 +44,13 @@ export const ALIASES = {
   'doom 2016': 379720,                       // "DOOM"
   'gothic': 65540,                           // "Gothic 1 Classic"
   'zeus poseidon acropolis': 566050,         // "Zeus + Poseidon"
+
+  // The same games under another name on Fanatical.
+  'mafia i definitive edition': 1030840,     // "Mafia: Definitive Edition"
+  'resident evil hd remaster': 304240,       // "Resident Evil"
+  'resident evil 2 biohazard re 2': 883710,  // "Resident Evil 2"
+
+  // Steam added the year when the remaster came out: "... Edition (2009)".
+  'the elder scrolls iv oblivion game of the year edition': 22330,
+  'the elder scrolls iv oblivion game of the year edition deluxe': 900883,
 };
