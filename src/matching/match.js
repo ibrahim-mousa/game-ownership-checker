@@ -1,4 +1,5 @@
 import { log } from '../config.js';
+import { store } from '../stores/index.js';
 import { ALIASES } from './aliases.js';
 import { editionKeys, exactKeys, NON_GAME, NON_OWNERSHIP, normalize } from './titles.js';
 
@@ -46,6 +47,15 @@ export function matchProduct(index, title, appid) {
   }
   if (!title) return null;
   if (NON_GAME.test(normalize(title))) return null;
+
+  // The store means another game by this name than Steam does. Then only the
+  // app in the store's list counts, not what merely has the same name.
+  const namesake = store.namesakes?.[normalize(title)];
+  if (namesake !== undefined) {
+    return index.appIds.has(namesake)
+      ? { tier: 'alias', how: 'alias -> appid ' + namesake, name: null, certain: true }
+      : null;
+  }
 
   const asWritten = exactKeys(title);
   const withoutEdition = editionKeys(title);

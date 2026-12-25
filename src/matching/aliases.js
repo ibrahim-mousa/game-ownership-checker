@@ -43,6 +43,7 @@ export const ALIASES = {
   'bioshock 2 remastered': 409720,           // "BioShock 2: Legacy Edition"
   'doom 2016': 379720,                       // "DOOM"
   'gothic': 65540,                           // "Gothic 1 Classic"
+  'xiii remake': 1154790,                    // "XIII"
   'zeus poseidon acropolis': 566050,         // "Zeus + Poseidon"
 
   // The same games under another name on Fanatical.

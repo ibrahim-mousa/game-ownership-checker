@@ -30,6 +30,12 @@ const EDITION_TAIL = new RegExp(
   ')$'
 );
 
+// Called like an edition, but the name without the suffix is a newer game.
+const NOT_AN_EDITION = new Set([
+  'system shock enhanced edition',   // from 1994; "System Shock" is the remake
+  'layers of fear digital deluxe',   // from 2016; "Layers of Fear" is from 2023
+]);
+
 // Products that are never the base game.
 export const NON_GAME = /\b(soundtrack|ost|artbook|art book|season pass|expansion pass|wallpapers?|comic|digital book|strategy guide|manual)\b/;
 
@@ -120,6 +126,6 @@ export function exactKeys(title) {
 export function editionKeys(title) {
   const base = normalize(title);
   const stripped = stripEditions(base);
-  if (!stripped || stripped === base) return [];
+  if (!stripped || stripped === base || NOT_AN_EDITION.has(base)) return [];
   return spellings(stripped);
 }

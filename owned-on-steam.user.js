@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.9.0
+// @version      3.9.1
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -49,7 +49,7 @@
 (function () {
   'use strict';
 
-  const VERSION       = '3.9.0'; // filled in by the build, from header.txt
+  const VERSION       = '3.9.1'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -207,6 +207,251 @@
     return el;
   }
 
+  // Fanatical draws its pages in the browser and names its elements after its own
+  // parts, so the class names below say what they are.
+
+  const fanatical = {
+    host: 'www.fanatical.com',
+
+    // /en/game/<slug>. Bundles, books and gift cards have folders of their own.
+    productPath: /^(?:https?:\/\/[^/]+)?\/[a-z-]+\/(?:game|dlc)\/[^/]+\/?$/i,
+
+    heading: 'h1.product-name',
+
+    // Names of up to 7 letters get something added there, in the language you read
+    // the site in: "Stray - Steam Game". The path above the title ends with the plain
+    // name, but for an edition it only says "Super Deluxe Edition".
+    readHeading(heading) {
+      const name = document.querySelector('.breadcrumb-item.active')?.textContent;
+      return heading.textContent.startsWith(`${name} - `) ? name : heading.textContent;
+    },
+
+    // Sliders show a few cards per page, and the next ones don't move up. Those
+    // cards stay, so the popup they open has to stay as well.
+    neverHideIn: '.SiteSlider, .HitCardPopup',
+
+    adapters: [
+      {
+        name: 'grid',                 // lists, search, sales and most carousels: the name is only in the cover's alt text
+        cards:  ['.HitCard'],
+        titles: ['.product-cover-container img[alt]'],
+        anchor: ['.product-cover-container'],
+        // The same in every language.
+        readTitle: img => img.getAttribute('alt').replace(/^Product cover for /, ''),
+      },
+      {
+        name: 'popup',                // opens over a card while you point at it, and covers its badge
+        cards:  ['.HitCardPopup'],
+        titles: ['.HitCardPopup__title'],
+        anchor: [],
+        variant: 'preview',
+      },
+      {
+        name: 'bundle',               // the games inside a bundle, and those you can pick for your own
+        cards:  ['.PickAndMixCard', '.PickAndMixListCard', '.bundle-game-card'],
+        titles: ['.card-product-name', '.PickAndMixListCard__name'],
+        anchor: ['.cover-container', '.PickAndMixListCard__cover'],
+        // Courses can be called the same as a game. They have no platform logo.
+        readTitle: (name, card) => card.querySelector('.drm-container') ? name.textContent : '',
+      },
+      {
+        name: 'featured',             // the big panels on the home and sale pages
+        cards:  ['.CarouselCard'],
+        titles: ['.CarouselCard__coverContainer__overlay'],
+        anchor: ['.CarouselCard__coverContainer'],
+      },
+      {
+        name: 'review',               // "Fanatical Gamers Recommend", and suggestions on other pages
+        cards:  ['.fan-favourite-card', '.fan-favourite-card-3-panel', '.fan-favourite-card-recommendations'],
+        titles: ['.game-name', '.name-container'],
+        anchor: ['.cover-container'],
+      },
+      {
+        name: 'related',              // DLC and related games on a game's page
+        cards:  ['.related-product-card'],
+        titles: ['.name-container'],
+        anchor: [],                   // the picture is not shown in narrow windows
+      },
+      {
+        name: 'wishlist',
+        cards:  ['.wishlist-card'],
+        titles: ['.item-name'],
+        anchor: ['.image-container'],
+      },
+      {
+        name: 'best-of',              // "Best games of 2026", in wide and narrow windows
+        cards:  ['.ts-item', '.product-list-card'],
+        titles: ['.ts-title', '.list-card-name'],
+        anchor: ['.product-cover-container'],
+      },
+    ],
+  };
+
+  // GOG has two generations of pages. The home page, catalogue and sales are the
+  // newer one and carry selenium-id attributes; a game's own page is the older one
+  // and only has class names.
+
+  // "<name> - cover art image", in each of GOG's languages.
+  const COVER_ART = / - cover art image$| Cover-Art-Bild$|^Image de couverture de | - obraz okładki$| изображение обложки$| 封面艺术图像$/;
+
+  // The name can come after a "DLC" or "MOD" label.
+  const TITLES = ['[selenium-id="productTitleLabel"] + *', '[selenium-id="productTitle"]', '.product-tile__title'];
+
+  const gog = {
+    host: 'www.gog.com',
+
+    // /game/<slug>, usually with the language in front: /en/game/<slug>
+    productPath: /^(?:https?:\/\/[^/]+)?\/(?:[a-z]{2}\/)?game\/[^/]+\/?$/i,
+
+    heading: '.productcard-basics__title',
+
+    // The carousel would keep turning to the empty slide.
+    neverHideIn: '.big-spot-v2',
+
+    // Steam has another game by each of these names, often the remake. The number is
+    // GOG's game on Steam, or null if Steam doesn't have it. Found in December 2026
+    // by comparing GOG's whole catalogue with Steam's, by maker and year. Listed are
+    // the ones where Steam's other game has 100 reviews or more.
+    namesakes: {
+      'resident evil': 4249100,     // from 1997: "Resident Evil (1996)", not the remaster
+      'resident evil 2': 4249110,   // from 1999: "Resident Evil 2 (1998)", not the remake
+      'resident evil 3': 4249120,   // from 2000: "Resident Evil 3 Nemesis (1999)", not the remake
+      'xiii': 1170760,              // from 2003: "XIII - Classic", not the remake
+      'screamer': 697580,           // from 1995, not the one from 2026
+      'flashback': 961620,          // the original's new version, not the remake from 2013
+      'nightshade': 1028500,        // from 1992, not the visual novel
+      'redline': 328460,            // from 1999, not "Red Line"
+      'theatre of war': 1649340,    // from 1992, not the one from 2007
+      'tornado': 2557370,           // the flight simulator, not "Tornado!"
+      'hellfire': 2237190,          // by Toaplan
+      'return': 1537080,            // by Dead Unicorn, not "Return."
+      'the guest': 402040,          // by Team Gotham
+      'the gap': 1458300,           // by Label This
+      'leylines': 585820,           // by Crystal Shard, not "Ley Lines"
+      'never give up': 609420,      // by Massive Monster, not "Never give up!"
+      'revenant': null,             // from 1999
+      'clash': null,                // from 1998
+      'last resort': null,          // from 1992
+      'echelon': null,              // from 1988
+    },
+
+    adapters: [
+      {
+        name: 'tile',                 // home page, catalogue, search, sales, and the lists on a game's page
+        cards:  ['.product-tile'],
+        titles: TITLES,
+        anchor: ['.product-tile__image-wrapper', '.product-tile__cover'],
+      },
+      {
+        name: 'preview',              // opens over a tile while you point at it, and covers its badge
+        cards:  ['product-tile-extended'],
+        titles: TITLES,
+        anchor: ['.product-tile-extended__slider-wrapper'],
+        variant: 'preview',
+      },
+      {
+        name: 'banner',               // the rotating banners on the home page
+        cards:  ['.big-spot-v2'],
+        titles: ['.big-spot-v2__title'],
+        anchor: [],
+      },
+      {
+        name: 'ranking',              // "Top wishlisted" on the home page: the name is only in the picture's alt text
+        cards:  ['.ranking-product-tile'],
+        titles: ['img[alt]'],
+        anchor: ['.ranking-product-tile__image-wrapper'],
+        readTitle: img => img.getAttribute('alt').replace(COVER_ART, ''),
+      },
+    ],
+  };
+
+  // Humble rewrites its markup regularly, so every hook is a list of candidates
+  // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
+  // on the current page.
+  //
+  // The [data-testid] hooks are the December 2026 redesign. Prefer them: the
+  // class names there are generic utilities that say nothing about the content.
+
+  const humble = {
+    host: 'www.humblebundle.com',
+
+    // Tiles can point anywhere (/games/<bundle>, /store/promo/<publisher>, even
+    // /humble-holiday-sale-2026), so this says what a game looks like, not what a
+    // tile does.
+    productPath: /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i,
+
+    // Your own games: the panel offers them as a file here.
+    libraryPath: '/home/library',
+
+    // The title on a game's own page.
+    heading: '.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2',
+
+    adapters: [
+      {
+        name: 'store-grid',           // store front, search results, wishlist, carousels
+        cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
+        // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
+        // element right after the rank has to be tried before the whole link.
+        titles: ['[data-testid="product-count"] + *',
+                 '[data-testid="product-card-footer"] [data-testid="product-link"]',
+                 'span.entity-title', '.entity-title'],
+        anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
+      },
+      {
+        name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
+        cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
+        titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
+        anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
+      },
+      {
+        name: 'product-row',          // list-style rows used on some bundle layouts
+        cards:  ['.deliverance-item', '.selector-content'],
+        titles: ['.item-title', 'h3'],
+        anchor: [],
+      },
+    ],
+  };
+
+  // One entry per store. A new one also needs its @match line in header.txt.
+  const STORES = [humble, gog, fanatical];
+
+  /** The store you are browsing. */
+  const store = STORES.find(s => s.host === location.hostname);
+
+  /** The name on a card, or '' if it has none. */
+  function cardTitle(card, adapter) {
+    for (const sel of adapter.titles) {
+      const el = card.querySelector(sel);
+      if (el) return (adapter.readTitle ? adapter.readTitle(el, card) : el.textContent).trim();
+    }
+    return '';
+  }
+
+  /** Where a card links to. On some pages the card is the link itself. */
+  function cardHref(card) {
+    return card.getAttribute('href') || card.querySelector('a[href]')?.getAttribute('href') || '';
+  }
+
+  /**
+   * Stores reuse the same cards for things that are not games: genres,
+   * publishers, sales. Badging those would be a false positive against any Steam
+   * game with a matching name, so they have to be excluded before matching.
+   *
+   * The discriminator is the link: a game links to its own page, and each store's
+   * productPath says what that looks like. Cards with no link at all are allowed
+   * through -- Humble's bundle items have none, and the matcher is the safety net.
+   */
+  function isProductCard(card) {
+    const href = cardHref(card);
+    if (!href) return true;
+
+    // Judge the PATH only. Carousels append tracking parameters to ordinary
+    // product links, so rejecting anything containing "?" skipped every card
+    // in them -- while still letting through what it was meant to catch,
+    // since /store/search is a bad path regardless of its query.
+    return store.productPath.test(href.split('#')[0].split('?')[0]);
+  }
+
   // The matcher only does what it can justify: appid, exact title, and edition
   // suffixes. Anything else a human decides here, so every non-obvious match in
   // this script is one a reviewer can check.
@@ -252,6 +497,7 @@
     'bioshock 2 remastered': 409720,           // "BioShock 2: Legacy Edition"
     'doom 2016': 379720,                       // "DOOM"
     'gothic': 65540,                           // "Gothic 1 Classic"
+    'xiii remake': 1154790,                    // "XIII"
     'zeus poseidon acropolis': 566050,         // "Zeus + Poseidon"
 
     // The same games under another name on Fanatical.
@@ -295,6 +541,12 @@
       '|goty|game of the year|remastered|remaster|redux|digital deluxe' +
     ')$'
   );
+
+  // Called like an edition, but the name without the suffix is a newer game.
+  const NOT_AN_EDITION = new Set([
+    'system shock enhanced edition',   // from 1994; "System Shock" is the remake
+    'layers of fear digital deluxe',   // from 2016; "Layers of Fear" is from 2023
+  ]);
 
   // Products that are never the base game.
   const NON_GAME = /\b(soundtrack|ost|artbook|art book|season pass|expansion pass|wallpapers?|comic|digital book|strategy guide|manual)\b/;
@@ -386,7 +638,7 @@
   function editionKeys(title) {
     const base = normalize(title);
     const stripped = stripEditions(base);
-    if (!stripped || stripped === base) return [];
+    if (!stripped || stripped === base || NOT_AN_EDITION.has(base)) return [];
     return spellings(stripped);
   }
 
@@ -434,6 +686,15 @@
     }
     if (!title) return null;
     if (NON_GAME.test(normalize(title))) return null;
+
+    // The store means another game by this name than Steam does. Then only the
+    // app in the store's list counts, not what merely has the same name.
+    const namesake = store.namesakes?.[normalize(title)];
+    if (namesake !== undefined) {
+      return index.appIds.has(namesake)
+        ? { tier: 'alias', how: 'alias -> appid ' + namesake, name: null, certain: true }
+        : null;
+    }
 
     const asWritten = exactKeys(title);
     const withoutEdition = editionKeys(title);
@@ -561,224 +822,6 @@
   }
 
   function onStateChange(listener) { listeners.push(listener); }
-
-  // Fanatical draws its pages in the browser and names its elements after its own
-  // parts, so the class names below say what they are.
-
-  const fanatical = {
-    host: 'www.fanatical.com',
-
-    // /en/game/<slug>. Bundles, books and gift cards have folders of their own.
-    productPath: /^(?:https?:\/\/[^/]+)?\/[a-z-]+\/(?:game|dlc)\/[^/]+\/?$/i,
-
-    heading: 'h1.product-name',
-
-    // Names of up to 7 letters get something added there, in the language you read
-    // the site in: "Stray - Steam Game". The path above the title ends with the plain
-    // name, but for an edition it only says "Super Deluxe Edition".
-    readHeading(heading) {
-      const name = document.querySelector('.breadcrumb-item.active')?.textContent;
-      return heading.textContent.startsWith(`${name} - `) ? name : heading.textContent;
-    },
-
-    // Sliders show a few cards per page, and the next ones don't move up. Those
-    // cards stay, so the popup they open has to stay as well.
-    neverHideIn: '.SiteSlider, .HitCardPopup',
-
-    adapters: [
-      {
-        name: 'grid',                 // lists, search, sales and most carousels: the name is only in the cover's alt text
-        cards:  ['.HitCard'],
-        titles: ['.product-cover-container img[alt]'],
-        anchor: ['.product-cover-container'],
-        // The same in every language.
-        readTitle: img => img.getAttribute('alt').replace(/^Product cover for /, ''),
-      },
-      {
-        name: 'popup',                // opens over a card while you point at it, and covers its badge
-        cards:  ['.HitCardPopup'],
-        titles: ['.HitCardPopup__title'],
-        anchor: [],
-        variant: 'preview',
-      },
-      {
-        name: 'bundle',               // the games inside a bundle, and those you can pick for your own
-        cards:  ['.PickAndMixCard', '.PickAndMixListCard', '.bundle-game-card'],
-        titles: ['.card-product-name', '.PickAndMixListCard__name'],
-        anchor: ['.cover-container', '.PickAndMixListCard__cover'],
-        // Courses can be called the same as a game. They have no platform logo.
-        readTitle: (name, card) => card.querySelector('.drm-container') ? name.textContent : '',
-      },
-      {
-        name: 'featured',             // the big panels on the home and sale pages
-        cards:  ['.CarouselCard'],
-        titles: ['.CarouselCard__coverContainer__overlay'],
-        anchor: ['.CarouselCard__coverContainer'],
-      },
-      {
-        name: 'review',               // "Fanatical Gamers Recommend", and suggestions on other pages
-        cards:  ['.fan-favourite-card', '.fan-favourite-card-3-panel', '.fan-favourite-card-recommendations'],
-        titles: ['.game-name', '.name-container'],
-        anchor: ['.cover-container'],
-      },
-      {
-        name: 'related',              // DLC and related games on a game's page
-        cards:  ['.related-product-card'],
-        titles: ['.name-container'],
-        anchor: [],                   // the picture is not shown in narrow windows
-      },
-      {
-        name: 'wishlist',
-        cards:  ['.wishlist-card'],
-        titles: ['.item-name'],
-        anchor: ['.image-container'],
-      },
-      {
-        name: 'best-of',              // "Best games of 2026", in wide and narrow windows
-        cards:  ['.ts-item', '.product-list-card'],
-        titles: ['.ts-title', '.list-card-name'],
-        anchor: ['.product-cover-container'],
-      },
-    ],
-  };
-
-  // GOG has two generations of pages. The home page, catalogue and sales are the
-  // newer one and carry selenium-id attributes; a game's own page is the older one
-  // and only has class names.
-
-  // "<name> - cover art image", in each of GOG's languages.
-  const COVER_ART = / - cover art image$| Cover-Art-Bild$|^Image de couverture de | - obraz okładki$| изображение обложки$| 封面艺术图像$/;
-
-  // The name can come after a "DLC" or "MOD" label.
-  const TITLES = ['[selenium-id="productTitleLabel"] + *', '[selenium-id="productTitle"]', '.product-tile__title'];
-
-  const gog = {
-    host: 'www.gog.com',
-
-    // /game/<slug>, usually with the language in front: /en/game/<slug>
-    productPath: /^(?:https?:\/\/[^/]+)?\/(?:[a-z]{2}\/)?game\/[^/]+\/?$/i,
-
-    heading: '.productcard-basics__title',
-
-    // The carousel would keep turning to the empty slide.
-    neverHideIn: '.big-spot-v2',
-
-    adapters: [
-      {
-        name: 'tile',                 // home page, catalogue, search, sales, and the lists on a game's page
-        cards:  ['.product-tile'],
-        titles: TITLES,
-        anchor: ['.product-tile__image-wrapper', '.product-tile__cover'],
-      },
-      {
-        name: 'preview',              // opens over a tile while you point at it, and covers its badge
-        cards:  ['product-tile-extended'],
-        titles: TITLES,
-        anchor: ['.product-tile-extended__slider-wrapper'],
-        variant: 'preview',
-      },
-      {
-        name: 'banner',               // the rotating banners on the home page
-        cards:  ['.big-spot-v2'],
-        titles: ['.big-spot-v2__title'],
-        anchor: [],
-      },
-      {
-        name: 'ranking',              // "Top wishlisted" on the home page: the name is only in the picture's alt text
-        cards:  ['.ranking-product-tile'],
-        titles: ['img[alt]'],
-        anchor: ['.ranking-product-tile__image-wrapper'],
-        readTitle: img => img.getAttribute('alt').replace(COVER_ART, ''),
-      },
-    ],
-  };
-
-  // Humble rewrites its markup regularly, so every hook is a list of candidates
-  // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
-  // on the current page.
-  //
-  // The [data-testid] hooks are the December 2026 redesign. Prefer them: the
-  // class names there are generic utilities that say nothing about the content.
-
-  const humble = {
-    host: 'www.humblebundle.com',
-
-    // Tiles can point anywhere (/games/<bundle>, /store/promo/<publisher>, even
-    // /humble-holiday-sale-2026), so this says what a game looks like, not what a
-    // tile does.
-    productPath: /^(?:https?:\/\/[^/]+)?\/store\/(?!(?:search|browse|promo|subscription)\/?$)[^/]+\/?$/i,
-
-    // Your own games: the panel offers them as a file here.
-    libraryPath: '/home/library',
-
-    // The title on a game's own page.
-    heading: '.product-detail-view h1, .human-name, h1.heading-medium, h1, main h2',
-
-    adapters: [
-      {
-        name: 'store-grid',           // store front, search results, wishlist, carousels
-        cards:  ['[data-testid="product-card"]', 'li.entity-block-container', '.entity-block-container'],
-        // Ranked lists put the rank inside the title link ("1Enshrouded"), so the
-        // element right after the rank has to be tried before the whole link.
-        titles: ['[data-testid="product-count"] + *',
-                 '[data-testid="product-card-footer"] [data-testid="product-link"]',
-                 'span.entity-title', '.entity-title'],
-        anchor: ['[data-testid="product-thumbnail"]', '.entity-image-container', '.entity-image'],
-      },
-      {
-        name: 'bundle-tier',          // /games/<bundle>, /books/<bundle>, /software/<bundle>
-        cards:  ['[data-testid="bundle-item-card"]', '.tier-item-view', '.dd-item-details', '.js-tier-item', '.tier-item'],
-        titles: ['.line-clamp-2', '.item-title', '.dd-image-box-caption', '.tier-item-details .item-title', 'h3'],
-        anchor: ['[data-testid="product-thumbnail"]', '.dd-image-box-figure', '.item-image', '.tier-item-image'],
-      },
-      {
-        name: 'product-row',          // list-style rows used on some bundle layouts
-        cards:  ['.deliverance-item', '.selector-content'],
-        titles: ['.item-title', 'h3'],
-        anchor: [],
-      },
-    ],
-  };
-
-  // One entry per store. A new one also needs its @match line in header.txt.
-  const STORES = [humble, gog, fanatical];
-
-  /** The store you are browsing. */
-  const store = STORES.find(s => s.host === location.hostname);
-
-  /** The name on a card, or '' if it has none. */
-  function cardTitle(card, adapter) {
-    for (const sel of adapter.titles) {
-      const el = card.querySelector(sel);
-      if (el) return (adapter.readTitle ? adapter.readTitle(el, card) : el.textContent).trim();
-    }
-    return '';
-  }
-
-  /** Where a card links to. On some pages the card is the link itself. */
-  function cardHref(card) {
-    return card.getAttribute('href') || card.querySelector('a[href]')?.getAttribute('href') || '';
-  }
-
-  /**
-   * Stores reuse the same cards for things that are not games: genres,
-   * publishers, sales. Badging those would be a false positive against any Steam
-   * game with a matching name, so they have to be excluded before matching.
-   *
-   * The discriminator is the link: a game links to its own page, and each store's
-   * productPath says what that looks like. Cards with no link at all are allowed
-   * through -- Humble's bundle items have none, and the matcher is the safety net.
-   */
-  function isProductCard(card) {
-    const href = cardHref(card);
-    if (!href) return true;
-
-    // Judge the PATH only. Carousels append tracking parameters to ordinary
-    // product links, so rejecting anything containing "?" skipped every card
-    // in them -- while still letting through what it was meant to catch,
-    // since /store/search is a bad path regardless of its query.
-    return store.productPath.test(href.split('#')[0].split('?')[0]);
-  }
 
   // One setting, three states -- not two toggles. "Hide" always beats "dim", so
   // independent checkboxes would have a meaningless combination.

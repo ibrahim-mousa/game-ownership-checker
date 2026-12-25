@@ -252,7 +252,7 @@ for (const [title, want, why] of CASES) {
   const owned = M.buildIndex({
     ownedAppIds: [945360, 386940, 1250410, 319630, 292030, 38400, 38410, 38420, 20900,
                   15100, 409710, 409720, 379720, 65540, 566050,
-                  1030840, 304240, 883710, 22330, 900883],
+                  1030840, 304240, 883710, 22330, 900883, 1154790],
     games: [],
   });
 
@@ -272,6 +272,7 @@ for (const [title, want, why] of CASES) {
     ['DOOM (2016)',                                              'Steam leaves out the year'],
     ['Gothic',                                                   'Steam calls it "Gothic 1 Classic"'],
     ['Zeus + Poseidon (Acropolis)',                              'GOG adds the name of the expansion pack'],
+    ['XIII - Remake',                                            'Steam calls it "XIII"'],
     ['Mafia I Definitive Edition',                               'Steam leaves out the number'],
     ['Resident Evil HD REMASTER',                                'Steam calls it "Resident Evil"'],
     ['RESIDENT EVIL 2 / BIOHAZARD RE:2',                         'Steam leaves out the Japanese name'],
@@ -314,6 +315,49 @@ for (const [title, want, why] of CASES) {
   // Keys are normalized store titles; a raw title would silently never match.
   const badKeys = Object.keys(M.ALIASES).filter(k => M.normalize(k) !== k);
   check('every ALIASES key is already normalized', badKeys.length === 0, badKeys.join(', '));
+}
+
+// --- One name, two games -----------------------------------------------------
+//
+// GOG sells the original under the name Steam uses for the remake. Owning the
+// remake must not put a badge on the original: Hidden mode would remove it.
+{
+  const elsewhere = global.location;
+  global.location = { hostname: 'www.gog.com' };
+  const G = loadUserscript(['buildIndex', 'matchProduct', 'store']);
+  global.location = elsewhere;
+  const match = (script, title, ...games) =>
+    script.matchProduct(script.buildIndex({ ownedAppIds: [], games }), title, null);
+
+  for (const [title, other, own] of [
+    // GOG's title, Steam's other game, and GOG's game on Steam
+    ['Resident Evil',   [304240, 'Resident Evil'],   [4249100, 'Resident Evil (1996)']],
+    ['Resident Evil 2', [883710, 'Resident Evil 2'], [4249110, 'Resident Evil 2 (1998)']],
+    ['Resident Evil 3', [952060, 'Resident Evil 3'], [4249120, 'Resident Evil 3 Nemesis (1999)']],
+    ['XIII',            [1154790, 'XIII'],           [1170760, 'XIII - Classic']],
+    ['Screamer',        [2814990, 'Screamer'],       [697580, 'Screamer']],
+    ['Leylines',        [529770, 'Ley Lines'],       [585820, 'Leylines']],
+    ['Revenant',        [2317510, 'Revenant'],       null],
+  ]) {
+    check(`-      ${title} on GOG is not Steam's ${other[0]}`, !match(G, title, other));
+    if (own) check(`alias  ${title} on GOG is Steam's ${own[0]}`, match(G, title, other, own)?.certain === true);
+    check(`exact  ${title} elsewhere is Steam's ${other[0]}`, match(M, title, other)?.tier === 'exact');
+  }
+  check('alias  the remaster still counts on GOG, under its own name',
+    match(G, 'Resident Evil HD REMASTER', [304240, 'Resident Evil'])?.certain === true);
+
+  const badKeys = Object.keys(G.store.namesakes).filter(k => M.normalize(k) !== k);
+  check('every namesakes key is already normalized', badKeys.length === 0, badKeys.join(', '));
+
+  // The same mix-up through the edition rule, and in both directions.
+  for (const [older, newer] of [
+    ['System Shock: Enhanced Edition', 'System Shock'],
+    ['Layers of Fear Digital Deluxe', 'Layers of Fear'],
+  ]) {
+    check(`-      ${newer}, owning ${older}`, !match(M, newer, [1, older]));
+    check(`-      ${older}, owning ${newer}`, !match(M, older, [1, newer]));
+    check(`exact  ${older}, owning it`, match(M, older, [1, older])?.tier === 'exact');
+  }
 }
 
 // --- Character handling ------------------------------------------------------

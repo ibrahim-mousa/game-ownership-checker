@@ -249,6 +249,19 @@ Values may be an appid (preferred, most precise) or a normalised Steam title.
 Please include a comment saying why the entry is needed, and add a case to
 [`test/matcher.test.js`](test/matcher.test.js).
 
+### One name, two games
+
+GOG sells the original *Resident Evil 2* under the very name Steam uses for the
+remake. A name like that goes into `namesakes` in the store's own file, here
+[`src/stores/gog.js`](src/stores/gog.js), with the appid of the game the store
+means, or `null` if Steam doesn't have it. Only that app counts there, whatever
+else has the same name.
+
+An edition can mislead in the same way: *System Shock: Enhanced Edition* is the
+game from 1994, while plain *System Shock* is the remake. Such an edition goes
+into `NOT_AN_EDITION` in [`src/matching/titles.js`](src/matching/titles.js), for
+all stores.
+
 ### Fixing a broken page
 
 Stores change their markup regularly. Every DOM hook lives in the store's own file in
