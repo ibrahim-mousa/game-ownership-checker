@@ -1,8 +1,9 @@
 # Owned on Steam
 
 A userscript that tells you which games you already own on Steam while you
-browse Humble Bundle, GOG or Fanatical — before you buy one twice. It can also
-save your Humble library, keys and expiry dates included, as a spreadsheet.
+browse Humble Bundle, GOG, Fanatical or Green Man Gaming — before you buy one
+twice. It can also save your Humble library, keys and expiry dates included, as a
+spreadsheet.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
@@ -22,9 +23,10 @@ save your Humble library, keys and expiry dates included, as a spreadsheet.
    — your manager will offer to install it and keep it updated.
 3. Make sure you are **signed in to Steam** in the same browser.
 4. Open [humblebundle.com/store](https://www.humblebundle.com/store),
-   [gog.com](https://www.gog.com/en/games) or
-   [fanatical.com](https://www.fanatical.com/en/all-games) and click
-   **Connect Steam** in the bottom-right corner. Connecting once covers all three
+   [gog.com](https://www.gog.com/en/games),
+   [fanatical.com](https://www.fanatical.com/en/all-games) or
+   [greenmangaming.com](https://www.greenmangaming.com/) and click
+   **Connect Steam** in the bottom-right corner. Connecting once covers all four
    stores.
 
 <img src="screenshot-2.png" alt="The Steam library panel, showing games found and last sync time" width="360">
@@ -46,8 +48,8 @@ Inferred matches (*Base game owned*) are dimmed instead, because hiding one
 would silently remove a game you may not actually own, leaving nothing on the
 page to notice the mistake. A wrong badge is visible and correctable; a wrongly
 hidden card is neither. Hiding would also leave empty spaces in the rotating
-banners on GOG's home page and in the sliders on Fanatical, so owned games are
-dimmed there too.
+banners on GOG's home page and in the sliders on Fanatical and Green Man Gaming,
+so owned games are dimmed there too.
 
 ### Download your Humble library
 
@@ -214,6 +216,7 @@ src/
     humble-library.js     asks Humble for the list on its library page
     gog.js                GOG's selectors: the same
     fanatical.js          Fanatical's selectors: the same
+    greenmangaming.js     Green Man Gaming's selectors: the same
   page/
     scan.js               walks the page, again whenever it changes
     badge.js              builds and places the badge
@@ -363,7 +366,7 @@ the console — the panel button always is.
       is per-script, so separate scripts would mean syncing and storing your
       library once per store.
 - [x] **Phase 3 — Fanatical.**
-- [ ] **Phase 4 — Green Man Gaming.**
+- [x] **Phase 4 — Green Man Gaming.**
 - [ ] **Later** — resolving store titles to appids via Steam's keyless
       `storesearch` endpoint, which would make every match certain and retire
       most of `ALIASES`. Smarter caching. An optional API key for checking an

@@ -71,11 +71,12 @@ function find(node, predicate) {
   return null;
 }
 
-/** One selector step: tag, *, .class, [attr], [attr="v"], [attr*="v"], :not(...). */
+/** One selector step: tag, *, #id, .class, [attr], [attr="v"], [attr*="v"], :not(...). */
 function matchesStep(node, step) {
-  return step.match(/^[\w-]+|\*|:not\([^)]+\)|\.[\w-]+|\[[^\]]+\]/g).every(part => {
+  return step.match(/^[\w-]+|\*|:not\([^)]+\)|[.#][\w-]+|\[[^\]]+\]/g).every(part => {
     if (part === '*') return true;
     if (part[0] === ':') return !matchesStep(node, part.slice(5, -1));
+    if (part[0] === '#') return node.attrs.id === part.slice(1);
     if (part[0] === '.') return node.className.split(/\s+/).includes(part.slice(1));
     if (part[0] !== '[') return node.tagName === part;
     const [, name, op, want] = part.match(/^\[([\w-]+)(?:(\*?=)"(.*)")?\]$/);

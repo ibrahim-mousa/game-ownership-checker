@@ -34,10 +34,12 @@ export function extractAppId(el) {
  * the badges stayed put. Reading the DOM cannot drift.
  */
 function refreshStats() {
+  const count = selector => [...document.querySelectorAll(selector)]
+    .filter(el => !store.uncounted || !el.closest(store.uncounted)).length;
   const stats = {
-    seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
-    owned: document.querySelectorAll('.steamowned-badge:not(.steamowned-badge--preview)').length,
-    hidden: document.querySelectorAll('.steamowned-hide').length,
+    seen: count('[data-steamowned-product="1"]'),
+    owned: count('.steamowned-badge:not(.steamowned-badge--preview)'),
+    hidden: count('.steamowned-hide'),
   };
   // Redrawing the panel changes the page, and that starts another scan. Without
   // this check the two would keep each other going forever.
@@ -80,17 +82,16 @@ export function scan() {
     }
   }
 
-  scanProductPage();
+  if (store.productPath.test(location.pathname)) {
+    for (const selector of [store.heading].flat()) scanHeading(document.querySelector(selector));
+  }
   refreshStats();
 
   if (fresh) log(`scanned ${fresh} new item(s); ${state.stats.owned}/${state.stats.seen} owned on this page`);
 }
 
-/** Single-product store pages get one badge next to the title. */
-function scanProductPage() {
-  if (!store.productPath.test(location.pathname)) return;
-
-  const heading = document.querySelector(store.heading);
+/** A game's own page gets a badge next to its title. */
+function scanHeading(heading) {
   if (!heading || heading.dataset.steamowned) return;
 
   const title = (store.readHeading ? store.readHeading(heading) : heading.textContent).trim();

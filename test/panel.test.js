@@ -442,6 +442,113 @@ const fillPage = nodes => {
   }
 }
 
+// --- Green Man Gaming's real markup -------------------------------------------
+//
+// Copied from the live site in December 2026.
+{
+  installGlobals({ hostname: 'www.greenmangaming.com' });
+  const M = loadUserscript(EXPORTS);
+
+  for (const [href, want, why] of [
+    ['/games/elden-ring-pc/',                               true,  'game page'],
+    ['/de/games/elden-ring-pc/',                            true,  'game page in German'],
+    ['https://www.greenmangaming.com/games/elden-ring-pc/', true,  'game page with the full address'],
+    ['/publisher-sale/arc-games/',                          false, 'publisher sale'],
+    ['https://bundles.greenmangaming.com/bundles/tons-of-guns-bundle/', false, 'bundle'],
+    ['/all-games/on-sale/',                                 false, 'the catalogue'],
+  ]) {
+    check(`Green Man Gaming card ${want ? 'kept  ' : 'reject'} ${href}`, M.isProductCard(el('a', { href })) === want, why);
+  }
+
+  const tile = (href, alt) => el('div', { class: 'col-xs-12 col-sm-4 module' },
+    el('div', { 'ng-controller': 'GameViewController' }, el('a', { href }, el('img', alt ? { alt } : {})), el('div', { class: 'prod-info' })));
+  const promo = (href, alt) => el('div', { class: 'col-xs-12 col-sm-4 module' }, el('a', { href }, el('img', { alt })));
+  const result = (href, name) => el('div', { class: 'module' }, el('a', { href }, el('img', { class: 'search-main-image', alt: name })),
+    el('div', { class: 'prod-info' }, el('p', { class: 'prod-name' }, name)));
+  const related = (href, name) => el('div', { class: 'col-xs-12 module' },
+    el('div', { class: 'image-content' }, el('a', { href }, el('img', { class: 'img-full', alt: 'Image' }))),
+    el('div', { class: 'prod-info' }, el('a', { href }, el('h3', { class: 'prod-name notranslate' }, name))));
+  const banner = (href, name) => el('div', { class: 'product-block with-drm-buttons' }, el('a', { href }),
+    el('div', { class: 'col-xs-12 game-info' }, el('h2', { class: 'prod-name notranslate' }, el('a', { href }, name))));
+  const row = (href, name) => el('li', {}, el('a', { href },
+    el('div', { class: 'col-xs-8 item-discount' }, el('img', { alt: '' }), el('p', { class: 'prod-name notranslate' }, name))));
+  /** Puts a card inside elements with these classes. */
+  const inside = (card, ...classes) => { classes.reduce((inner, cls) => el('div', { class: cls }, inner), card); return card; };
+
+  const inGrid = tile('/games/stray-pc/', 'Stray');
+  const inCarousel = inside(tile('/games/stray-pc/', 'Stray'), 'owl-item', 'mini-carousel');
+  const early = tile('/games/hades-pc/');
+  const bigPicture = inside(banner('/games/hades-pc/', 'Hades'), 'item', 'whirligig-carousel-container');
+  const ranked = inside(row('/games/hades-pc/', 'Hades'), 'row list-products');
+  const alsoLike = inside(related('/games/stray-pc/', 'Stray'), 'item', 'owl-carousel');
+  const CARDS = [
+    [true,  'badges a tile',                                   inGrid],
+    [true,  'badges a tile in a carousel',                     inCarousel],
+    [true,  'badges a search result',                          result('/games/stray-pc/', 'Stray')],
+    [true,  'badges a big picture',                            bigPicture],
+    [true,  'badges a bestseller',                             ranked],
+    [true,  'badges a related game',                           alsoLike],
+    [false, 'does not go by the picture of a related game',    related('/games/noita-pc/', 'Noita')],
+    [false, 'ignores a sale with the name of a game',          promo('/publisher-sale/stray/', 'Stray')],
+    [false, 'ignores a bundle with the name of a game',        promo('https://bundles.greenmangaming.com/bundles/stray/', 'Stray')],
+    [true,  'badges a game that shares its name',              result('/games/resident-evil-4-pc/', 'Resident Evil 4')],
+    [false, 'ignores the older one, with a year in its address', result('/games/resident-evil-4-2005-pc/', 'Resident Evil 4')],
+    [true,  'finds that year on Steam',                        result('/games/alone-in-the-dark-2008-pc/', 'Alone in the Dark')],
+    [true,  'and does not write it twice',                     result('/games/wrc-2027-pc/', 'WRC 2027')],
+    [false, 'waits for a tile to get its name',                early],
+  ];
+  const library = ['Stray', 'Hades', 'Image', 'Resident Evil 4', 'Alone in the Dark (2008)', 'WRC 2027', 'Borderlands 4'];
+  M.state.index = M.buildIndex({ games: library.map((name, i) => [i + 1, name]) });
+  M.state.settings.ownedDisplay = 'hidden';
+  const treatment = node => { const added = []; node.classList.add = name => added.push(name); return added; };
+  const gridTreatment = treatment(inGrid);
+  const carouselTreatments = [inCarousel, bigPicture, alsoLike].map(treatment);
+  fillPage(CARDS.map(([, , card]) => pageTop(card)));
+
+  M.scan();
+  const badged = card => Boolean(card.querySelector('.steamowned-badge'));
+  for (const [want, name, card] of CARDS) check(`Green Man Gaming ${name}`, badged(card) === want);
+  const count = () => `${M.state.stats.owned}/${M.state.stats.seen}`;
+  check('Green Man Gaming only games are counted', count() === '9/11', count());
+  for (const [card, place] of [[inGrid, '[ng-controller]'], [alsoLike, '.image-content'], [ranked, '.item-discount'], [bigPicture, '.game-info']]) {
+    check(`Green Man Gaming badges sit in ${place}`, badged(card.querySelector(place)));
+  }
+  check('Green Man Gaming hides a tile in a list', gridTreatment.includes('steamowned-hide'), gridTreatment.join());
+  check('Green Man Gaming dims a game in a carousel instead, it would leave a hole',
+    carouselTreatments.every(t => t.includes('steamowned-dim') && !t.includes('steamowned-hide')), carouselTreatments.join(' | '));
+
+  early.querySelector('img').setAttribute('alt', 'Hades');
+  const copy = inside(tile('/games/stray-pc/', 'Stray'), 'owl-item cloned', 'mini-carousel');
+  const searched = result('/games/stray-pc/', 'Stray');
+  fillPage([pageTop(copy), el('div', { id: 'algolia-search-modal' }, searched)]);
+  M.scan();
+  check('Green Man Gaming badges that tile once it has its name', badged(early));
+  check('Green Man Gaming badges the copy a carousel makes of a tile', badged(copy));
+  check('Green Man Gaming badges a result in the search window', badged(searched));
+  check('and counts neither, the window keeps its results after it has closed', count() === '10/12', count());
+
+  // The title is on the page twice, and the window's width decides which one you see.
+  for (const [title, path, want, total] of [
+    ['Stray', '/games/stray-pc/', 'Owned on Steam', '1/1'],
+    ['Borderlands 4 Super Deluxe Edition', '/de/games/borderlands-4-super-deluxe-edition-pc/', 'Base game owned', '1/1'],
+    ['Resident Evil 4', '/games/resident-evil-4-2005-pc/', '', '0/1'],
+    ['Stray', '/publisher-sale/stray/', '', '0/0'], // not the page of a game
+  ]) {
+    document.body.textContent = '';
+    fillPage(['hidden-lg hidden-xs', 'visible-lg visible-xs'].map(cls => {
+      const heading = el('h1', { class: 'notranslate' }, title);
+      const section = el('section', { id: 'pdp-title' }, heading);
+      heading.insertAdjacentElement = (_where, node) => section.appendChild(node);
+      return el('div', { class: cls }, section);
+    }));
+    global.location.pathname = path;
+    M.scan();
+    const labels = query(document.body, '.steamowned-badge').map(b => b.textContent.trim()).join();
+    check(`Green Man Gaming title "${title}" at ${path}: ${want || 'no badge'}`, labels === (want && `${want},${want}`), labels);
+    check(`  and the count is ${total}`, count() === total, count());
+  }
+}
+
 // --- Nothing may touch the page before React has taken it over ----------------
 //
 // Badging server-rendered cards too early makes React throw the page away and

@@ -51,7 +51,20 @@ export const ALIASES = {
   'resident evil hd remaster': 304240,       // "Resident Evil"
   'resident evil 2 biohazard re 2': 883710,  // "Resident Evil 2"
 
+  // The same games under another name on Green Man Gaming.
+  'aliens vs predator classic 2000': 3730,   // "Aliens versus Predator Classic 2000"
+  'final fantasy v 2d pixel remaster': 1173810,  // "FINAL FANTASY V"
+  'final fantasy vi 2d pixel remaster': 1173820, // "FINAL FANTASY VI"
+  'final fantasy xv': 637650,                // "FINAL FANTASY XV WINDOWS EDITION"
+  'just cause 4 reloaded edition': 517630,   // "Just Cause 4 Reloaded"
+  'life is strange complete season episodes 1 5': 319630, // see above
+  'resident evil 0 hd remaster': 339340,     // "Resident Evil 0"
+  'resident evil 7': 418370,                 // "Resident Evil 7 Biohazard"
+  // "ROW" is "rest of world": it only says where the edition is sold.
+  'dragon quest xi s echoes of an elusive age definitive edition row edition': 1295510,
+
   // Steam added the year when the remaster came out: "... Edition (2009)".
   'the elder scrolls iv oblivion game of the year edition': 22330,
   'the elder scrolls iv oblivion game of the year edition deluxe': 900883,
+  'system shock 2': 238210,                  // "System Shock 2 (1999)"
 };

@@ -34,6 +34,7 @@ const EDITION_TAIL = new RegExp(
 const NOT_AN_EDITION = new Set([
   'system shock enhanced edition',   // from 1994; "System Shock" is the remake
   'layers of fear digital deluxe',   // from 2016; "Layers of Fear" is from 2023
+  'worms reloaded game of the year edition', // not "Worms" in a "Reloaded" edition
 ]);
 
 // Products that are never the base game.

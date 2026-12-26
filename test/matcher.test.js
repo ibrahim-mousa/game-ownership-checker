@@ -252,7 +252,8 @@ for (const [title, want, why] of CASES) {
   const owned = M.buildIndex({
     ownedAppIds: [945360, 386940, 1250410, 319630, 292030, 38400, 38410, 38420, 20900,
                   15100, 409710, 409720, 379720, 65540, 566050,
-                  1030840, 304240, 883710, 22330, 900883, 1154790],
+                  1030840, 304240, 883710, 22330, 900883, 1154790, 238210,
+                  3730, 1173810, 1173820, 637650, 517630, 339340, 418370, 1295510],
     games: [],
   });
 
@@ -278,6 +279,16 @@ for (const [title, want, why] of CASES) {
     ['RESIDENT EVIL 2 / BIOHAZARD RE:2',                         'Steam leaves out the Japanese name'],
     ['The Elder Scrolls IV: Oblivion® Game of the Year Edition', 'Steam adds "(2009)"'],
     ['The Elder Scrolls IV: Oblivion® Game of the Year Edition Deluxe', 'Steam adds "(2009)"'],
+    ['System Shock 2',                                           'Steam adds "(1999)"'],
+    ['Aliens vs Predator Classic 2000',                          'Steam writes out "versus"'],
+    ['FINAL FANTASY V (2D Pixel Remaster)',                      'Steam calls it "FINAL FANTASY V"'],
+    ['FINAL FANTASY VI (2D Pixel Remaster)',                     'Steam calls it "FINAL FANTASY VI"'],
+    ['FINAL FANTASY XV',                                         'Steam adds "WINDOWS EDITION"'],
+    ['Just Cause 4 Reloaded Edition',                            'Steam leaves out "Edition"'],
+    ['Life is Strange: Complete Season (Episodes 1-5)',          'Steam lists five episodes'],
+    ['Resident Evil 0 HD Remaster',                              'Steam calls it "Resident Evil 0"'],
+    ['Resident Evil 7',                                          'Steam adds "Biohazard"'],
+    ['DRAGON QUEST® XI S: Echoes of an Elusive Age™ - Definitive Edition (ROW Edition)', 'only there says for which countries'],
   ]) {
     const match = M.matchProduct(owned, title, null);
     check(`alias  ${title}`, Boolean(match) && match.tier === 'alias', why);
@@ -323,14 +334,16 @@ for (const [title, want, why] of CASES) {
 // remake must not put a badge on the original: Hidden mode would remove it.
 {
   const elsewhere = global.location;
-  global.location = { hostname: 'www.gog.com' };
-  const G = loadUserscript(['buildIndex', 'matchProduct', 'store']);
+  const [GOG, GMG] = ['www.gog.com', 'www.greenmangaming.com'].map(hostname => {
+    global.location = { hostname };
+    return loadUserscript(['buildIndex', 'matchProduct', 'store']);
+  });
   global.location = elsewhere;
   const match = (script, title, ...games) =>
     script.matchProduct(script.buildIndex({ ownedAppIds: [], games }), title, null);
 
-  for (const [title, other, own] of [
-    // GOG's title, Steam's other game, and GOG's game on Steam
+  for (const [title, other, own, shop = GOG] of [
+    // the store's title, Steam's other game, and the store's game on Steam
     ['Resident Evil',   [304240, 'Resident Evil'],   [4249100, 'Resident Evil (1996)']],
     ['Resident Evil 2', [883710, 'Resident Evil 2'], [4249110, 'Resident Evil 2 (1998)']],
     ['Resident Evil 3', [952060, 'Resident Evil 3'], [4249120, 'Resident Evil 3 Nemesis (1999)']],
@@ -338,21 +351,24 @@ for (const [title, want, why] of CASES) {
     ['Screamer',        [2814990, 'Screamer'],       [697580, 'Screamer']],
     ['Leylines',        [529770, 'Ley Lines'],       [585820, 'Leylines']],
     ['Revenant',        [2317510, 'Revenant'],       null],
+    ['FINAL FANTASY VII', [3837340, 'FINAL FANTASY VII'], [39140, 'FINAL FANTASY VII'], GMG],
   ]) {
-    check(`-      ${title} on GOG is not Steam's ${other[0]}`, !match(G, title, other));
-    if (own) check(`alias  ${title} on GOG is Steam's ${own[0]}`, match(G, title, other, own)?.certain === true);
+    const there = `${title} on ${shop.store.host}`;
+    check(`-      ${there} is not Steam's ${other[0]}`, !match(shop, title, other));
+    if (own) check(`alias  ${there} is Steam's ${own[0]}`, match(shop, title, other, own)?.certain === true);
     check(`exact  ${title} elsewhere is Steam's ${other[0]}`, match(M, title, other)?.tier === 'exact');
   }
   check('alias  the remaster still counts on GOG, under its own name',
-    match(G, 'Resident Evil HD REMASTER', [304240, 'Resident Evil'])?.certain === true);
+    match(GOG, 'Resident Evil HD REMASTER', [304240, 'Resident Evil'])?.certain === true);
 
-  const badKeys = Object.keys(G.store.namesakes).filter(k => M.normalize(k) !== k);
+  const badKeys = [GOG, GMG].flatMap(shop => Object.keys(shop.store.namesakes)).filter(k => M.normalize(k) !== k);
   check('every namesakes key is already normalized', badKeys.length === 0, badKeys.join(', '));
 
   // The same mix-up through the edition rule, and in both directions.
   for (const [older, newer] of [
     ['System Shock: Enhanced Edition', 'System Shock'],
     ['Layers of Fear Digital Deluxe', 'Layers of Fear'],
+    ['Worms Reloaded: Game of the Year Edition', 'Worms'],
   ]) {
     check(`-      ${newer}, owning ${older}`, !match(M, newer, [1, older]));
     check(`-      ${older}, owning ${newer}`, !match(M, older, [1, newer]));

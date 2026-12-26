@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.9.1
+// @version      3.10.0
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -12,6 +12,7 @@
 // @match        https://www.humblebundle.com/*
 // @match        https://www.gog.com/*
 // @match        https://www.fanatical.com/*
+// @match        https://www.greenmangaming.com/*
 // @connect      steamcommunity.com
 // @connect      store.steampowered.com
 // @connect      api.steampowered.com

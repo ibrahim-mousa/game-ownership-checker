@@ -28,16 +28,29 @@
    uses up to 5. */
 .brand-fanatical .steamowned-badge{top:auto; bottom:8px; z-index:6}
 .brand-fanatical .steamowned-match > .steamowned-badge{top:8px; bottom:auto}
-/* List rows have a small picture, 80px on GOG and 140px on Fanatical: there the
-   label goes along the bottom, on GOG on two lines. */
-:is(.product-tile--list, .product-list-card, .PickAndMixListCard, .wishlist-card) .steamowned-badge{
+/* Green Man Gaming's header and search window have to cover the badges: they are on
+   layers 5 and 4. */
+[ng-app="gmgApp"] .steamowned-badge{z-index:2}
+/* A game that is not out yet has its date in the badge's corner: on one line in the
+   search results, on up to three elsewhere. */
+.module:has(.date-label) .steamowned-badge{top:40px}
+.module:has(.release-date:not(.ng-hide)) .steamowned-badge{top:60px}
+/* Its banners are as wide as the window, with the name and the price in the middle
+   1158px. This keeps the badge close to them. */
+.game-info > .steamowned-badge{top:auto; right:max(8px, 50% - 571px); bottom:100%; margin-bottom:8px}
+/* List rows have a small picture, 80px on GOG, 80 or 99px on Green Man Gaming and 140px
+   on Fanatical: there the label goes along the bottom, on the first two on two lines. */
+:is(.product-tile--list, .list-products, .product-list-card, .PickAndMixListCard, .wishlist-card) .steamowned-badge{
   right:0; bottom:0; left:0; padding:3px 0;
   justify-content:center; text-align:center; white-space:normal;
 }
-.product-tile--list .steamowned-badge__icon{display:none}
+:is(.product-tile--list, .list-products) .steamowned-badge__icon{display:none}
+.list-products .steamowned-badge{top:auto; right:auto; width:99px}
+@media (max-width:767px){.list-products .steamowned-badge{width:80px}}
 /* On a game's page the title takes the whole row: this lets the badge sit next to it. */
 .name-banner-container > [data-steamowned]{width:auto !important}
 .name-banner-container > .steamowned-badge{margin:0 auto 0 0}
+#pdp-title .steamowned-badge{margin:3px 0 10px}
 /* These cards have a wishlist button in the top-right corner. */
 [class^="fan-favourite-card"] .steamowned-badge{right:auto; left:8px}
 
@@ -55,7 +68,8 @@
    the hidden card leaves a hole. Separate from the rule above, so a browser
    without :has() still hides the card. */
 :has(> .steamowned-hide:only-child),
-:has(> :only-child > .steamowned-hide:only-child){display:none !important}
+:has(> :only-child > .steamowned-hide:only-child),
+.ais-Hits-item:has(.steamowned-hide){display:none !important}
 
 .steamowned-root{position:fixed;right:18px;bottom:18px;z-index:2147483000;
   font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif;line-height:1.5}

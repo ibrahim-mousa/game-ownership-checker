@@ -1,9 +1,10 @@
 import { fanatical } from './fanatical.js';
 import { gog } from './gog.js';
+import { greenmangaming } from './greenmangaming.js';
 import { humble } from './humble.js';
 
 // One entry per store. A new one also needs its @match line in header.txt.
-const STORES = [humble, gog, fanatical];
+const STORES = [humble, gog, fanatical, greenmangaming];
 
 /** The store you are browsing. */
 export const store = STORES.find(s => s.host === location.hostname);

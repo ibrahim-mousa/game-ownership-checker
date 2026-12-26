@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Owned on Steam
 // @namespace    https://github.com/ibrahim-mousa/game-ownership-checker
-// @version      3.9.1
+// @version      3.10.0
 // @description  Badges games you already own on Steam while you browse game stores. No Steam API key required.
 // @author       Ibrahim Mousa
 // @license      MIT
@@ -12,6 +12,7 @@
 // @match        https://www.humblebundle.com/*
 // @match        https://www.gog.com/*
 // @match        https://www.fanatical.com/*
+// @match        https://www.greenmangaming.com/*
 // @connect      steamcommunity.com
 // @connect      store.steampowered.com
 // @connect      api.steampowered.com
@@ -49,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION       = '3.9.1'; // filled in by the build, from header.txt
+  const VERSION       = '3.10.0'; // filled in by the build, from header.txt
   const STORE_KEY     = 'steamowned.library.v1';
   const UPDATE_KEY    = 'steamowned.update.v1';
   const SETTINGS_KEY  = 'steamowned.settings.v1';
@@ -365,6 +366,69 @@
     ],
   };
 
+  // Green Man Gaming runs on AngularJS, which fills in parts of a page after it has
+  // loaded. Until then a tile has no name, and the scan leaves it for the next round.
+
+  /**
+   * Two games can have the same name here, like the old and the new "Resident
+   * Evil 4". Only the address of the old one says so: resident-evil-4-2005-pc.
+   * Steam has that year in the name: "Resident Evil 4 (2005)".
+   */
+  function withYear(name, address) {
+    const year = address.match(/-((?:19|20)\d\d)\b/)?.[1];
+    return name && year && !name.includes(year) ? `${name} (${year})` : name;
+  }
+
+  /** The name as text, or else from the picture. */
+  const readTitle = (el, card) =>
+    withYear(el.textContent.trim() || el.getAttribute('alt') || '', card.querySelector('a[href]')?.getAttribute('href') ?? '');
+
+  const greenmangaming = {
+    host: 'www.greenmangaming.com',
+
+    // /games/<slug>/, with a language in front if it is not English: /de/games/<slug>/
+    productPath: /^(?:https?:\/\/[^/]+)?\/(?:[a-z]{2}\/)?games\/[^/]+\/?$/i,
+
+    // The title is on the page twice. Which one you see depends on the window's width.
+    heading: ['.hidden-lg #pdp-title h1', '.visible-lg #pdp-title h1'],
+    readHeading: heading => withYear(heading.textContent.trim(), location.pathname),
+
+    // Badged, but not counted: that second title, the tiles a carousel repeats to go round
+    // and round, and the search window, which keeps its results after you close it.
+    uncounted: '.visible-lg, .cloned, #algolia-search-modal',
+
+    // Carousels keep a place for every tile, so a hidden one would leave a hole.
+    neverHideIn: '.whirligig-carousel-container, .mini-carousel, .owl-carousel',
+
+    namesakes: {
+      'final fantasy vii': 39140,     // from 2013, Steam now has a newer one by this name
+    },
+
+    adapters: [
+      {
+        name: 'tile',                 // on every page, in the search results and next to a game
+        cards:  ['.module'],
+        titles: ['.prod-name', 'img[alt]'], // where there is a name, the picture's text is just "Image"
+        anchor: ['.image-content', '[ng-controller]'],
+        readTitle,
+      },
+      {
+        name: 'banner',               // the big pictures at the top of the home page
+        cards:  ['.whirligig-carousel-container .product-block'],
+        titles: ['.prod-name'],
+        anchor: ['.game-info'],
+        readTitle,
+      },
+      {
+        name: 'ranking',              // "Bestsellers" and "Most wishlisted" on the home page
+        cards:  ['.list-products li'],
+        titles: ['.prod-name'],
+        anchor: ['.item-discount', '.item-nodiscount'],
+        readTitle,
+      },
+    ],
+  };
+
   // Humble rewrites its markup regularly, so every hook is a list of candidates
   // tried in order. Run `steamowned.diagnose()` in the console to see what is matching
   // on the current page.
@@ -413,7 +477,7 @@
   };
 
   // One entry per store. A new one also needs its @match line in header.txt.
-  const STORES = [humble, gog, fanatical];
+  const STORES = [humble, gog, fanatical, greenmangaming];
 
   /** The store you are browsing. */
   const store = STORES.find(s => s.host === location.hostname);
@@ -505,9 +569,22 @@
     'resident evil hd remaster': 304240,       // "Resident Evil"
     'resident evil 2 biohazard re 2': 883710,  // "Resident Evil 2"
 
+    // The same games under another name on Green Man Gaming.
+    'aliens vs predator classic 2000': 3730,   // "Aliens versus Predator Classic 2000"
+    'final fantasy v 2d pixel remaster': 1173810,  // "FINAL FANTASY V"
+    'final fantasy vi 2d pixel remaster': 1173820, // "FINAL FANTASY VI"
+    'final fantasy xv': 637650,                // "FINAL FANTASY XV WINDOWS EDITION"
+    'just cause 4 reloaded edition': 517630,   // "Just Cause 4 Reloaded"
+    'life is strange complete season episodes 1 5': 319630, // see above
+    'resident evil 0 hd remaster': 339340,     // "Resident Evil 0"
+    'resident evil 7': 418370,                 // "Resident Evil 7 Biohazard"
+    // "ROW" is "rest of world": it only says where the edition is sold.
+    'dragon quest xi s echoes of an elusive age definitive edition row edition': 1295510,
+
     // Steam added the year when the remaster came out: "... Edition (2009)".
     'the elder scrolls iv oblivion game of the year edition': 22330,
     'the elder scrolls iv oblivion game of the year edition deluxe': 900883,
+    'system shock 2': 238210,                  // "System Shock 2 (1999)"
   };
 
   // Multi-character romans only. Single letters (I, V, X) are left alone so
@@ -546,6 +623,7 @@
   const NOT_AN_EDITION = new Set([
     'system shock enhanced edition',   // from 1994; "System Shock" is the remake
     'layers of fear digital deluxe',   // from 2016; "Layers of Fear" is from 2023
+    'worms reloaded game of the year edition', // not "Worms" in a "Reloaded" edition
   ]);
 
   // Products that are never the base game.
@@ -966,10 +1044,12 @@
    * the badges stayed put. Reading the DOM cannot drift.
    */
   function refreshStats() {
+    const count = selector => [...document.querySelectorAll(selector)]
+      .filter(el => !store.uncounted || !el.closest(store.uncounted)).length;
     const stats = {
-      seen: document.querySelectorAll('[data-steamowned-product="1"]').length,
-      owned: document.querySelectorAll('.steamowned-badge:not(.steamowned-badge--preview)').length,
-      hidden: document.querySelectorAll('.steamowned-hide').length,
+      seen: count('[data-steamowned-product="1"]'),
+      owned: count('.steamowned-badge:not(.steamowned-badge--preview)'),
+      hidden: count('.steamowned-hide'),
     };
     // Redrawing the panel changes the page, and that starts another scan. Without
     // this check the two would keep each other going forever.
@@ -1012,17 +1092,16 @@
       }
     }
 
-    scanProductPage();
+    if (store.productPath.test(location.pathname)) {
+      for (const selector of [store.heading].flat()) scanHeading(document.querySelector(selector));
+    }
     refreshStats();
 
     if (fresh) log(`scanned ${fresh} new item(s); ${state.stats.owned}/${state.stats.seen} owned on this page`);
   }
 
-  /** Single-product store pages get one badge next to the title. */
-  function scanProductPage() {
-    if (!store.productPath.test(location.pathname)) return;
-
-    const heading = document.querySelector(store.heading);
+  /** A game's own page gets a badge next to its title. */
+  function scanHeading(heading) {
     if (!heading || heading.dataset.steamowned) return;
 
     const title = (store.readHeading ? store.readHeading(heading) : heading.textContent).trim();
@@ -2412,16 +2491,29 @@
    uses up to 5. */
 .brand-fanatical .steamowned-badge{top:auto; bottom:8px; z-index:6}
 .brand-fanatical .steamowned-match > .steamowned-badge{top:8px; bottom:auto}
-/* List rows have a small picture, 80px on GOG and 140px on Fanatical: there the
-   label goes along the bottom, on GOG on two lines. */
-:is(.product-tile--list, .product-list-card, .PickAndMixListCard, .wishlist-card) .steamowned-badge{
+/* Green Man Gaming's header and search window have to cover the badges: they are on
+   layers 5 and 4. */
+[ng-app="gmgApp"] .steamowned-badge{z-index:2}
+/* A game that is not out yet has its date in the badge's corner: on one line in the
+   search results, on up to three elsewhere. */
+.module:has(.date-label) .steamowned-badge{top:40px}
+.module:has(.release-date:not(.ng-hide)) .steamowned-badge{top:60px}
+/* Its banners are as wide as the window, with the name and the price in the middle
+   1158px. This keeps the badge close to them. */
+.game-info > .steamowned-badge{top:auto; right:max(8px, 50% - 571px); bottom:100%; margin-bottom:8px}
+/* List rows have a small picture, 80px on GOG, 80 or 99px on Green Man Gaming and 140px
+   on Fanatical: there the label goes along the bottom, on the first two on two lines. */
+:is(.product-tile--list, .list-products, .product-list-card, .PickAndMixListCard, .wishlist-card) .steamowned-badge{
   right:0; bottom:0; left:0; padding:3px 0;
   justify-content:center; text-align:center; white-space:normal;
 }
-.product-tile--list .steamowned-badge__icon{display:none}
+:is(.product-tile--list, .list-products) .steamowned-badge__icon{display:none}
+.list-products .steamowned-badge{top:auto; right:auto; width:99px}
+@media (max-width:767px){.list-products .steamowned-badge{width:80px}}
 /* On a game's page the title takes the whole row: this lets the badge sit next to it. */
 .name-banner-container > [data-steamowned]{width:auto !important}
 .name-banner-container > .steamowned-badge{margin:0 auto 0 0}
+#pdp-title .steamowned-badge{margin:3px 0 10px}
 /* These cards have a wishlist button in the top-right corner. */
 [class^="fan-favourite-card"] .steamowned-badge{right:auto; left:8px}
 
@@ -2439,7 +2531,8 @@
    the hidden card leaves a hole. Separate from the rule above, so a browser
    without :has() still hides the card. */
 :has(> .steamowned-hide:only-child),
-:has(> :only-child > .steamowned-hide:only-child){display:none !important}
+:has(> :only-child > .steamowned-hide:only-child),
+.ais-Hits-item:has(.steamowned-hide){display:none !important}
 
 .steamowned-root{position:fixed;right:18px;bottom:18px;z-index:2147483000;
   font-family:"Nunito Sans","Brandon Text",system-ui,-apple-system,sans-serif;line-height:1.5}
